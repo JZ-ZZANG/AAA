@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { buildCharxEntries, charxSelection } = require("../electron/charx.cts");
 const { createZip, readZip } = require("../electron/project-archive.cts");
-const { Store } = require("../electron/store.cts");
+const { Store } = require("../electron-dist/store.cjs");
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aU1sAAAAASUVORK5CYII=", "base64");
 

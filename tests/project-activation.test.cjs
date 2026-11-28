@@ -4,8 +4,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-const { Store } = require("../electron/store.cts");
+const { Store } = require("../electron-dist/store.cjs");
 const { projectRoot, originAssetRoot, cleanedAssetRoot } = require("../electron/project-paths.cts");
+const { classificationCards, findPathRuleCollision, projectPathMatcher } = require("../electron-dist/asset-path-rules.cjs");
+const { calculateAssetProgress } = require("../electron-dist/asset-progress.cjs");
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaa-project-activation-"));
@@ -15,6 +17,7 @@ function fixture(t) {
   const source = fs.readFileSync(path.join(__dirname, "../electron/main.cts"), "utf8");
   const context = vm.createContext({
     fs, path, store, originAssetRoot, cleanedAssetRoot,
+    classificationCards, findPathRuleCollision, projectPathMatcher, calculateAssetProgress,
     PROJECT_EXTENSIONS: new Set([".png", ".jpg", "original"]),
     IMAGE_EXTENSIONS: new Set([".png", ".jpg"]),
     app: { getPath: () => root },
@@ -22,18 +25,31 @@ function fixture(t) {
   });
   for (const [startText, endText] of [
     ["function requiredText(", "function stickerRoot("],
-    ["function projectFolderName(", "function escapeRegularExpression("],
-    ["function findPathRuleCollision(", "async function archiveEntry("],
+    ["function projectFolderName(", "async function ensureCensorshipCopy("],
+    ["function validateProjectConfig(", "async function archiveEntry("],
     ['  ipcMain.handle("projects:create"', '  ipcMain.handle("path-rules:preview"'],
     ['  ipcMain.handle("works:get"', '  ipcMain.handle("works:list-images"'],
-    ['  ipcMain.handle("works:add-image"', '  ipcMain.handle("works:delete-image"']
+    ['  ipcMain.handle("works:add-image"', '  ipcMain.handle("works:delete-image"'],
+    ['  ipcMain.handle("assets:classification-cards"', '  ipcMain.handle("assets:ai-logs"']
   ]) {
     const start = source.indexOf(startText);
     const end = source.indexOf(endText, start);
     assert.ok(start >= 0 && end > start);
     vm.runInContext(source.slice(start, end), context);
   }
-  return { root, store, call: (name, input) => handlers.get(name)({}, input) };
+  const call = (name, ...args) => handlers.get(name)({}, ...args);
+  let api;
+  const preload = fs.readFileSync(path.join(__dirname, "../electron/preload.cts"), "utf8");
+  vm.runInNewContext(preload, {
+    require: (module) => {
+      assert.equal(module, "electron");
+      return {
+        contextBridge: { exposeInMainWorld: (key, value) => { assert.equal(key, "aaa"); api = value; } },
+        ipcRenderer: { invoke: async (name, ...args) => call(name, ...args) }
+      };
+    }
+  });
+  return { root, store, call, api };
 }
 
 test("이름만으로 프로젝트를 생성하고 에셋 폴더 없이 프로젝트를 저장한다", async (t) => {
@@ -140,4 +156,25 @@ test("에셋 활성화 전 등록한 타이틀 이미지는 활성화 후에도 
   assert.equal(retained.savedPath, image.savedPath);
   assert.equal(fs.readFileSync(retained.savedPath, "utf8"), "title-image");
   assert.equal(fs.readFileSync(sourcePath, "utf8"), "title-image");
+});
+
+test("저장 핸들러가 충돌을 검증하고 프리로드를 통해 기존 에셋 규칙을 계속 제공한다", async (t) => {
+  const { root, store, api } = fixture(t);
+  const project = await api.projects.create({ name: "작품" });
+  const savePath = path.join(root, "assets");
+  const tags = [{ id: "character", name: "캐릭터", values: [{ id: "alice", label: "앨리스", value: "Alice" }] }];
+  const pathTemplate = "{tag:character}.{extension}";
+  await api.projects.save({ ...project, savePath, tags, pathTemplate, censorshipConfig: { enabled: true } });
+  store.addAsset({ projectId: project.id, sourceName: "source.png", relativePath: "Alice.png", savedPath: path.join(savePath, "origin_asset", "Alice.png"), fileSize: 1, modifiedAt: 1 });
+  tags[0].values.push({ id: "other", label: "다른 값", value: "ALICE" });
+  await assert.rejects(() => api.projects.save({ ...project, savePath, tags, pathTemplate }), /서로 다른 조합이 같은 경로/);
+  store.db.prepare("UPDATE tag_values SET label = '', value = ? WHERE id = ?").run("앨리스=Alice", "alice");
+  const [card] = await api.assets.classificationCards(project.id, [{ character: "alice" }]);
+  assert.equal(card.name, "Alice.png");
+  assert.equal(card.asset.id, (await api.assets.listForCensorship(project.id))[0].id);
+  const progress = await api.assets.progress(project.id);
+  assert.equal(progress.overallTotal, 2);
+  assert.equal(progress.complete, 1);
+  assert.equal(progress.groups[0].incomplete[0].state, "uncensored");
+  assert.equal(store.db.prepare("SELECT value FROM tag_values WHERE id = ?").get("alice").value, "앨리스=Alice");
 });

@@ -3,7 +3,7 @@ const path = require("node:path");
 
 const projectRoot = path.resolve(__dirname, "..");
 const sourceDirectory = path.join(projectRoot, "public", "vendor", "twemoji", "assets", "svg");
-const outputDirectory = path.join(projectRoot, "src", "renderer", "generated");
+const outputDirectory = path.join(projectRoot, "src", "renderer", "features", "stickers", "generated");
 const outputPath = path.join(outputDirectory, "twemoji-manifest.json");
 
 if (!fs.existsSync(sourceDirectory)) throw new Error(`Twemoji SVG 폴더를 찾을 수 없습니다: ${sourceDirectory}`);

@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { Store } = require("./store.cjs");
 const { copyClassifiedAsset, renderRelativePath, IMAGE_EXTENSIONS, PROJECT_EXTENSIONS } = require("./classification.cjs");
+const { classificationCards, findPathRuleCollision, projectPathMatcher, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
+const { calculateAssetProgress } = require("./asset-progress.cjs");
 const { scanProjectInventory, refreshTrackedFiles } = require("./external-sync.cjs");
 const { createAnimation, saveGeneratedAnimation } = require("./gif.cjs");
 const { inspectAiModel, runAiCensorship } = require("./ai-censorship.cjs");
@@ -201,38 +203,12 @@ function projectFolderName(name) {
   return value;
 }
 
-function escapeRegularExpression(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function assetMatchesProjectRule(project, asset) {
-  if (!project.pathTemplate || !project.tags.length) return false;
-  let pattern = escapeRegularExpression(project.pathTemplate.replaceAll("\\", "/"));
-  for (const tag of project.tags) {
-    const values = tag.values.map((item) => escapeRegularExpression(item.value.replaceAll("\\", "/")));
-    if (!values.length) return false;
-    pattern = pattern.replaceAll(escapeRegularExpression(`{tag:${tag.id}}`), `(?:${values.join("|")})`);
-  }
-  pattern = pattern.replaceAll(escapeRegularExpression("{extension}"), "(?:png|jpe?g|webp|avif|gif|bmp)");
-  return new RegExp(`^${pattern}$`, "i").test(asset.relativePath.replaceAll("\\", "/"));
-}
-
-function censorshipOutputExtension(project, assetPath) {
-  if (project.censorshipConfig.outputExtension === "original") {
-    const sourceExtension = path.extname(assetPath).toLowerCase();
-    return PROJECT_EXTENSIONS.has(sourceExtension) ? sourceExtension : ".png";
-  }
-  return PROJECT_EXTENSIONS.has(project.censorshipConfig.outputExtension) ? project.censorshipConfig.outputExtension : ".png";
-}
-
 async function ensureCensorshipCopy(project, asset, overwrite = false) {
-  if (!project.censorshipConfig.enabled || !assetMatchesProjectRule(project, asset)) return asset;
+  if (!project.censorshipConfig.enabled || !projectPathMatcher(project, { requireImageExtension: true })(asset.relativePath)) return asset;
   const sourceStats = await statsOrNull(asset.savedPath);
   if (!sourceStats?.isFile()) return asset;
-  const outputRoot = cleanedAssetRoot(project);
   const outputExtension = censorshipOutputExtension(project, asset.savedPath);
-  const relativeOutputPath = asset.relativePath.replace(/\.[^./\\]+$/, outputExtension);
-  const outputPath = path.join(outputRoot, relativeOutputPath);
+  const outputPath = censoredOutputPath(project, asset);
   if (!overwrite && await statsOrNull(asset.cleanedPath || outputPath)) return asset;
   await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
   const sourceExtension = path.extname(asset.savedPath).toLowerCase();
@@ -241,30 +217,6 @@ async function ensureCensorshipCopy(project, asset, overwrite = false) {
   else await require("sharp")(asset.savedPath, { animated: true }).toFormat(outputExtension.slice(1) === "jpg" ? "jpeg" : outputExtension.slice(1)).toFile(outputPath);
   store.setAssetReview(asset.id, "unreviewed", outputPath);
   return { ...asset, reviewStatus: "unreviewed", cleanedPath: outputPath };
-}
-
-function findPathRuleCollision(tags, pathTemplate) {
-  const tagIds = [...new Set([...pathTemplate.matchAll(/\{tag:([^}]+)\}/g)].map((match) => match[1]))];
-  const referencedTags = tagIds.map((id) => tags.find((tag) => tag.id === id)).filter(Boolean);
-  const seen = new Map();
-  let collision = null;
-  const visit = (index, rendered, selections) => {
-    if (collision) return;
-    if (index >= referencedTags.length) {
-      const finalPath = rendered.replaceAll("{extension}", "png").replaceAll("\\", "/").replace(/\/+/g, "/");
-      const key = finalPath.toLowerCase();
-      const previous = seen.get(key);
-      if (previous) collision = { path: finalPath, first: previous, second: selections };
-      else seen.set(key, selections);
-      return;
-    }
-    const tag = referencedTags[index];
-    for (const option of tag.values) {
-      visit(index + 1, rendered.replaceAll(`{tag:${tag.id}}`, option.value), [...selections, `${tag.name}=${option.label}`]);
-    }
-  };
-  visit(0, pathTemplate, []);
-  return collision;
 }
 
 function validateProjectConfig(input) {
@@ -1092,6 +1044,23 @@ function registerIpc() {
     });
   });
   ipcMain.handle("assets:list", (_event, projectId) => store.listAssets(requiredText(projectId, "프로젝트 ID")));
+  ipcMain.handle("assets:classification-cards", (_event, projectId, selections) => {
+    const project = store.getProject(requiredText(projectId, "프로젝트 ID"));
+    if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
+    if (!Array.isArray(selections)) throw new Error("분류 선택 형식이 올바르지 않습니다.");
+    return classificationCards(project, store.listAssets(project.id), selections);
+  });
+  ipcMain.handle("assets:progress", (_event, projectId) => {
+    const project = store.getProject(requiredText(projectId, "프로젝트 ID"));
+    if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
+    return calculateAssetProgress(project, store.listAssets(project.id));
+  });
+  ipcMain.handle("assets:list-for-censorship", (_event, projectId) => {
+    const project = store.getProject(requiredText(projectId, "프로젝트 ID"));
+    if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
+    const matchesRule = projectPathMatcher(project);
+    return store.listAssets(project.id).filter((asset) => matchesRule(asset.relativePath));
+  });
   ipcMain.handle("assets:ai-logs", () => aiCensorshipLogs.map((entry) => ({ ...entry })));
   ipcMain.handle("standalone-ai:run", async (event, input) => {
     if (activeAiCensorshipPromise) throw new Error("이미 AI 검열 작업이 실행 중입니다.");
@@ -1276,10 +1245,7 @@ function registerIpc() {
       const asset = store.getAsset(id);
       if (!asset) throw new Error("에셋을 찾을 수 없습니다.");
       const project = store.getProject(asset.projectId);
-      const outputRoot = cleanedAssetRoot(project);
-      const outputExtension = censorshipOutputExtension(project, asset.savedPath);
-      const relativeOutputPath = asset.relativePath.replace(/\.[^./\\]+$/, outputExtension);
-      const outputPath = path.join(outputRoot, relativeOutputPath);
+      const outputPath = censoredOutputPath(project, asset);
       const match = /^data:image\/[^;]+;base64,(.+)$/.exec(dataUrl || "");
       if (!match) throw new Error("편집 이미지 형식이 올바르지 않습니다.");
       await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });

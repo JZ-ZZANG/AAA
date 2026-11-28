@@ -1,11 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { originAssetRoot } = require("./project-paths.cjs");
-
-function logicalKey(relativePath) {
-  const extension = path.extname(relativePath);
-  return relativePath.slice(0, relativePath.length - extension.length).replaceAll("\\", "/").toLowerCase();
-}
+const { assetPathKey: logicalKey } = require("./asset-path-rules.cjs");
 
 async function scanFiles(root, targetExtension, current = root, output = []) {
   let entries;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { savedShortcuts, matchesShortcut } from "../shared";
+import { savedShortcuts, matchesShortcut } from "../preferences/shortcuts";
 import { ProjectTitlebarNav } from "../components/Shell";
 import { Classification } from "./Classification";
 import { Censorship } from "./Censorship";
@@ -37,7 +37,7 @@ function ProjectPage({ project, onBack, onProjectChanged, classificationLayout, 
     return () => window.removeEventListener("keydown", listener);
   }, [project.censorshipConfig.enabled, onBack, suspended]);
   let content = <Work project={project} onSaved={onProjectChanged} />;
-  if (tab === "classification") content = <Classification project={project} refreshVersion={0} layout={classificationLayout} onLayoutChange={onClassificationLayoutChange} onSaved={onProjectChanged} />;
+  if (tab === "classification") content = <Classification project={project} layout={classificationLayout} onLayoutChange={onClassificationLayoutChange} onSaved={onProjectChanged} />;
   else if (tab === "prompts") content = <Prompts project={project} />;
   else if (tab === "lorebook") content = <Lorebooks project={project} />;
   else if (tab === "situation") content = <Prompts project={project} kind="situation" />;

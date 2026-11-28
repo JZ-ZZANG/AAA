@@ -1,11 +1,6 @@
 const { DatabaseSync } = require("node:sqlite");
 const crypto = require("node:crypto");
-const path = require("node:path");
-
-function logicalKey(relativePath) {
-  const extension = path.extname(relativePath);
-  return relativePath.slice(0, relativePath.length - extension.length).replaceAll("\\", "/").toLowerCase();
-}
+const { assetPathKey } = require("./asset-path-rules.cjs");
 
 function parseLorebookKeywords(value) {
   if (!value) return [];
@@ -206,7 +201,13 @@ class Store {
     try { project.censorshipConfig = JSON.parse(project.censorshipConfig || "{}"); } catch { project.censorshipConfig = {}; }
     const tags = this.db.prepare("SELECT id, name FROM tags WHERE project_id = ? ORDER BY position").all(id);
     const valueStatement = this.db.prepare("SELECT id, label, value FROM tag_values WHERE tag_id = ? ORDER BY position");
-    project.tags = tags.map((tag) => ({ ...tag, values: valueStatement.all(tag.id) }));
+    project.tags = tags.map((tag) => ({ ...tag, values: valueStatement.all(tag.id).map((item) => {
+      if (item.label) return item;
+      const separator = item.value.indexOf("=");
+      return separator > 0
+        ? { ...item, label: item.value.slice(0, separator).trim(), value: item.value.slice(separator + 1).trim() }
+        : { ...item, label: item.value };
+    }) }));
     project.pathTemplate = this.db.prepare("SELECT template FROM path_rules WHERE project_id = ?").get(id)?.template || "";
     return project;
   }
@@ -697,7 +698,8 @@ class Store {
 
   addAsset({ projectId, sourceName, relativePath, savedPath, fileSize = 0, modifiedAt = 0, duplicateCount = 0 }) {
     const now = new Date().toISOString();
-    const sameLogicalAssets = this.listAssets(projectId).filter((asset) => logicalKey(asset.relativePath) === logicalKey(relativePath));
+    const key = assetPathKey(relativePath);
+    const sameLogicalAssets = this.listAssets(projectId).filter((asset) => assetPathKey(asset.relativePath) === key);
     const id = sameLogicalAssets[0]?.id || crypto.randomUUID();
     if (sameLogicalAssets.length) {
       this.db.prepare("UPDATE assets SET source_name = ?, relative_path = ?, saved_path = ?, file_size = ?, modified_at = ?, duplicate_count = ?, created_at = ? WHERE id = ?")
@@ -734,13 +736,13 @@ class Store {
   }
 
   replaceProjectInventory(projectId, entries) {
-    const previous = new Map<string, any>(this.listAssets(projectId).map((asset) => [logicalKey(asset.relativePath), asset]));
+    const previous = new Map<string, any>(this.listAssets(projectId).map((asset) => [assetPathKey(asset.relativePath), asset]));
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("DELETE FROM assets WHERE project_id = ?").run(projectId);
       const insert = this.db.prepare("INSERT INTO assets (id, project_id, source_name, relative_path, saved_path, created_at, file_size, modified_at, duplicate_count, review_status, cleaned_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
       const now = new Date().toISOString();
-      entries.forEach((entry) => { const old = previous.get(logicalKey(entry.relativePath)); insert.run(old?.id || crypto.randomUUID(), projectId, entry.sourceName, entry.relativePath, entry.savedPath, now, entry.fileSize, entry.modifiedAt, entry.duplicateCount, old?.reviewStatus || "unreviewed", old?.cleanedPath || ""); });
+      entries.forEach((entry) => { const old = previous.get(assetPathKey(entry.relativePath)); insert.run(old?.id || crypto.randomUUID(), projectId, entry.sourceName, entry.relativePath, entry.savedPath, now, entry.fileSize, entry.modifiedAt, entry.duplicateCount, old?.reviewStatus || "unreviewed", old?.cleanedPath || ""); });
       this.touchProject(projectId, now);
       this.db.exec("COMMIT");
     } catch (error) {

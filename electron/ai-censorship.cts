@@ -3,20 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const sharp = require("sharp");
-const { PROJECT_EXTENSIONS } = require("./classification.cjs");
-const { cleanedAssetRoot } = require("./project-paths.cjs");
-
-function outputExtension(project, assetPath) {
-  if (project.censorshipConfig.outputExtension === "original") {
-    const extension = path.extname(assetPath).toLowerCase();
-    return PROJECT_EXTENSIONS.has(extension) ? extension : ".png";
-  }
-  return PROJECT_EXTENSIONS.has(project.censorshipConfig.outputExtension) ? project.censorshipConfig.outputExtension : ".png";
-}
-
-function outputPathFor(project, asset) {
-  return path.join(cleanedAssetRoot(project), asset.relativePath.replace(/\.[^./\\]+$/, outputExtension(project, asset.savedPath)));
-}
+const { censoredOutputPath: outputPathFor } = require("./asset-path-rules.cjs");
 
 function colorChannels(hex) {
   const match = /^#([0-9a-f]{6})$/i.exec(hex || "");

@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, FolderArchive, Info, Keyboard, Palette, Plus, ShieldCheck, Star, Trash2, Upload } from "lucide-react";
-import { DEFAULT_SHORTCUTS, DEFAULT_CENSOR_SHORTCUTS, DEFAULT_CENSORSHIP, DEFAULT_STICKERS } from "../shared";
-import { normalizedStickerFavoriteIds, publishStickerFavoriteIds } from "../sticker-favorites";
-import { TWEMOJI_CATEGORIES, categorizedTwemojiIds, twemojiCharacter, twemojiSticker } from "../twemoji-library";
 import { DeleteConfirmModal, ShortcutInput } from "../components/Shell";
-import { ModelTargetsField } from "../components/ModelTargetsField";
+import { ModelTargetsField } from "../features/censorship/ModelTargetsField";
+import { DEFAULT_CENSORSHIP } from "../features/censorship/settings";
+import { publishCustomStickers } from "../features/stickers/custom-stickers";
+import { DEFAULT_STICKERS, normalizedStickerFavoriteIds, publishStickerFavoriteIds } from "../features/stickers/favorites";
+import { TWEMOJI_CATEGORIES, categorizedTwemojiIds, twemojiCharacter, twemojiSticker } from "../features/stickers/twemoji-library";
+import { DEFAULT_SHORTCUTS, DEFAULT_CENSOR_SHORTCUTS } from "../preferences/shortcuts";
+import { writeStoredPreferences } from "../preferences/storage";
 import discordBlurpleIcon from "../assets/brands/Discord-Symbol-Blurple.svg";
 import discordWhiteIcon from "../assets/brands/Discord-Symbol-White.svg";
 import githubBlackIcon from "../assets/brands/GitHub_Invertocat_Black.svg";
@@ -22,7 +25,6 @@ const SETTINGS_TABS: Array<[string, string, any]> = [
 const GITHUB_URL = "https://github.com/JZ-ZZANG/AAA";
 const DISCORD_URL = "https://discord.gg/hq4fvU5UGx";
 const STICKER_PICKER_PAGE_SIZE = 96;
-const CUSTOM_STICKERS_EVENT = "aaa-custom-stickers-changed";
 const AI_RUNTIME_CHANGED_EVENT = "aaa-ai-runtime-changed";
 
 function formattedBytes(value) {
@@ -136,7 +138,7 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
     try {
       const items = await window.aaa.stickers.add();
       setCustomStickers(items);
-      window.dispatchEvent(new CustomEvent(CUSTOM_STICKERS_EVENT, { detail: items }));
+      publishCustomStickers(items);
       setStickerError("");
     } catch (error) { setStickerError(error.message); }
   };
@@ -147,7 +149,7 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
     try {
       const items = await window.aaa.stickers.delete(deleteStickerTarget.id);
       setCustomStickers(items);
-      window.dispatchEvent(new CustomEvent(CUSTOM_STICKERS_EVENT, { detail: items }));
+      publishCustomStickers(items);
       setDeleteStickerTarget(null);
       setStickerError("");
     } catch (error) { setStickerError(error.message); }
@@ -208,7 +210,7 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
       const result = await window.aaa.data.restore();
       if (result.canceled) return;
       const nextPreferences = mergeRestoredPreferences(preferences, result.preferences);
-      localStorage.setItem("aaa-preferences", JSON.stringify(nextPreferences));
+      writeStoredPreferences(nextPreferences);
       onChange(nextPreferences);
       publishStickerFavoriteIds(nextPreferences.stickers.favoriteEmojiIds);
       onDataRestored?.();

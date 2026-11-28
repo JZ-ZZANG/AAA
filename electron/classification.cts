@@ -1,41 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { originAssetRoot } = require("./project-paths.cjs");
-
-const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".bmp"]);
-const PROJECT_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"]);
-const INVALID_PART = /[<>:"|?*\x00-\x1f]/;
-const RESERVED_PART = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-
-function renderRelativePath(project, selections, sourcePath) {
-  const sourceExtension = path.extname(sourcePath).toLowerCase();
-  if (!IMAGE_EXTENSIONS.has(sourceExtension)) throw new Error("지원하지 않는 이미지 형식입니다.");
-  const extension = sourceExtension;
-  if (!project.pathTemplate.trim()) throw new Error("저장 경로 규칙을 먼저 설정해 주세요.");
-
-  const selectedValues = new Map();
-  const referencedTagIds = new Set([...project.pathTemplate.matchAll(/\{tag:([^}]+)\}/g)].map((match) => match[1]));
-  project.tags.filter((tag) => referencedTagIds.has(tag.id)).forEach((tag) => {
-    const selected = tag.values.find((item) => item.id === selections[tag.id]);
-    if (!selected) throw new Error(`${tag.name} 값을 선택해 주세요.`);
-    selectedValues.set(tag.id, selected.value);
-  });
-
-  let rendered = project.pathTemplate.replaceAll("{extension}", extension.slice(1));
-  selectedValues.forEach((value, tagId) => {
-    rendered = rendered.replaceAll(`{tag:${tagId}}`, value);
-  });
-  if (/\{tag:[^}]+\}/.test(rendered)) throw new Error("경로 규칙에 존재하지 않는 분류 기준이 포함되어 있습니다.");
-
-  const normalizedInput = rendered.replaceAll("\\", "/");
-  if (normalizedInput.startsWith("/") || /^[a-zA-Z]:/.test(normalizedInput)) throw new Error("상대 경로만 사용할 수 있습니다.");
-  const parts = normalizedInput.split("/");
-  if (parts.some((part) => !part || part === "." || part === ".." || INVALID_PART.test(part) || RESERVED_PART.test(part) || /[. ]$/.test(part))) {
-    throw new Error("경로에 사용할 수 없는 폴더명 또는 파일명이 있습니다.");
-  }
-  if (!path.extname(parts.at(-1))) throw new Error("경로 규칙의 파일명에 {extension}을 포함해 주세요.");
-  return parts.join(path.sep);
-}
+const { IMAGE_EXTENSIONS, PROJECT_EXTENSIONS, renderRelativePath } = require("./asset-path-rules.cjs");
 
 function resolveDestination(saveRoot, relativePath) {
   const root = path.resolve(saveRoot);

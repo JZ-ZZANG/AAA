@@ -1,3 +1,6 @@
+import { readStoredPreferences } from "../../preferences/storage";
+
+const DEFAULT_STICKERS = { favoriteEmojiIds: [] };
 const STICKER_FAVORITES_EVENT = "aaa-sticker-favorites-changed";
 
 function normalizedStickerFavoriteIds(value) {
@@ -6,7 +9,7 @@ function normalizedStickerFavoriteIds(value) {
 }
 
 function readStickerFavoriteIds() {
-  try { return normalizedStickerFavoriteIds(JSON.parse(localStorage.getItem("aaa-preferences") || "{}").stickers?.favoriteEmojiIds); }
+  try { return normalizedStickerFavoriteIds(readStoredPreferences().stickers?.favoriteEmojiIds); }
   catch { return []; }
 }
 
@@ -16,4 +19,4 @@ function publishStickerFavoriteIds(ids) {
   return normalized;
 }
 
-export { STICKER_FAVORITES_EVENT, normalizedStickerFavoriteIds, publishStickerFavoriteIds, readStickerFavoriteIds };
+export { DEFAULT_STICKERS, STICKER_FAVORITES_EVENT, normalizedStickerFavoriteIds, publishStickerFavoriteIds, readStickerFavoriteIds };

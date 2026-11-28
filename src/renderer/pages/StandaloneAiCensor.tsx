@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { FolderOpen, Images, Palette, Play } from "lucide-react";
 import { ProjectTitlebarNav } from "../components/Shell";
-import { ModelTargetsField } from "../components/ModelTargetsField";
-import { DEFAULT_CENSORSHIP, EXTENSIONS, ORIGINAL_EXTENSION, savedCensorshipSettings } from "../shared";
+import { ModelTargetsField } from "../features/censorship/ModelTargetsField";
+import { DEFAULT_CENSORSHIP, savedCensorshipSettings } from "../features/censorship/settings";
+import { EXTENSIONS, ORIGINAL_EXTENSION } from "../shared/image-formats";
 
 const FILE_LIST_LIMIT = 200;
 

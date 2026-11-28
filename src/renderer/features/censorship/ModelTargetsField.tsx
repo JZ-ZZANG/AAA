@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CENSOR_TARGET_OPTIONS, formatCensorTargets, parseCensorTargets } from "../shared";
+import { CENSOR_TARGET_OPTIONS, formatCensorTargets, parseCensorTargets } from "./model-targets";
 
 function sameTargets(left, right) {
   return left.length === right.length && left.every((target, index) => target === right[index]);

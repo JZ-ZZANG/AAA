@@ -1,23 +1,17 @@
 import { useRef, useState } from "react";
-import {
-  EXTENSIONS,
-  ORIGINAL_EXTENSION,
-  TRACKED_EXTENSIONS,
-  classificationTagAreas,
-  editableRule,
-  findPathRuleCollision,
-  storedRule,
-  normalizeProject
-} from "../shared";
+import { DeleteConfirmModal } from "../../components/Shell";
+import { EXTENSIONS, ORIGINAL_EXTENSION, TRACKED_EXTENSIONS } from "../../shared/image-formats";
+import { withProjectCensorshipDefaults } from "../censorship/settings";
+import { classificationTagAreas } from "./layout";
+import { editableRule, storedRule } from "./path-rule-editor";
 import { Progress } from "./Progress";
-import { DeleteConfirmModal } from "../components/Shell";
 
 function makeId() {
   return crypto.randomUUID();
 }
 
 function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChanged }) {
-  const [draft, setDraft] = useState(() => normalizeProject(project));
+  const [draft, setDraft] = useState(() => withProjectCensorshipDefaults(project));
   const [ruleText, setRuleText] = useState(() => editableRule(project.pathTemplate, project.tags));
   const [message, setMessage] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -80,22 +74,7 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     setMessage(""); setSaving(true);
     try {
       if (!draft.savePath.trim()) throw new Error("에셋 위치를 지정해 주세요.");
-      const cleaned = cleanDraft();
-      for (const tag of cleaned.tags) {
-        const labels = new Set();
-        const values = new Set();
-        for (const item of tag.values) {
-          const label = (item.label || "").trim();
-          const value = (item.value || "").trim();
-          if (labels.has(label)) throw new Error(`${tag.name || "에셋 분류 기준"}에 중복된 키가 있습니다: ${label}`);
-          if (values.has(value)) throw new Error(`${tag.name || "에셋 분류 기준"}에 중복된 값이 있습니다: ${value}`);
-          labels.add(label);
-          values.add(value);
-        }
-      }
-      const collision = findPathRuleCollision(cleaned);
-      if (collision) throw new Error(`에셋 저장 규칙에서 서로 다른 조합이 같은 경로를 만듭니다: ${collision.path} (${collision.first.join(", ")} / ${collision.second.join(", ")})`);
-      const saved = normalizeProject(await window.aaa.projects.save(cleaned));
+      const saved = withProjectCensorshipDefaults(await window.aaa.projects.save(cleanDraft()));
       setDraft(saved); setRuleText(editableRule(saved.pathTemplate, saved.tags)); setMessage("저장됨"); onLayoutChange(draftLayout); onSaved(saved);
     } catch (reason) { setMessage(reason.message); }
     finally { setSaving(false); }
@@ -127,7 +106,7 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     setSyncingExternal(true); setMessage("");
     try {
       await window.aaa.assets.syncExternal(project.id, trackedExtension);
-      await onAssetsChanged();
+      onAssetsChanged();
       setRefreshVersion((current) => current + 1);
       setMessage("외부 변경 사항 갱신됨");
       setShowSyncModal(false);

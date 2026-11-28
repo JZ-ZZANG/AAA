@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { copyClassifiedAsset, renderRelativePath } = require("../electron-dist/classification.cjs");
+const { classificationCards, findPathRuleCollision, projectPathMatcher } = require("../electron-dist/asset-path-rules.cjs");
+const { calculateAssetProgress } = require("../electron-dist/asset-progress.cjs");
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaa-classification-"));
@@ -72,4 +74,53 @@ test("저장 루트를 벗어나는 규칙을 거부한다", async () => {
   data.project.pathTemplate = "../outside.{extension}";
   try { await assert.rejects(() => copyClassifiedAsset(data), /사용할 수 없는|저장 위치 밖/); }
   finally { fs.rmSync(data.root, { recursive: true, force: true }); }
+});
+
+test("분류 카드, 작업률, 검열 목록은 빈 태그 값과 점이 들어간 파일명을 같은 경로로 본다", async (t) => {
+  const data = fixture();
+  t.after(() => fs.rmSync(data.root, { recursive: true, force: true }));
+  const { project } = data;
+  project.censorshipConfig = { enabled: true };
+  project.pathTemplate = "{tag:character}\\{tag:partner}{tag:expression}.{extension}";
+  project.tags[1].values = [{ id: "face-1", label: "표정 1", value: "pose.v2" }];
+  project.tags.push({ id: "partner", name: "상대", values: [{ id: "none", label: "없음", value: "" }, { id: "partner-a", label: "상대 A", value: "B" }] });
+  project.tags.push({ id: "unused", values: [{ id: "unused-a", value: "분류에 사용하지 않음" }] });
+  data.selections.partner = "none";
+  const { relativePath } = await copyClassifiedAsset(data);
+  assert.equal(relativePath, path.join("A", "pose.v2.png"));
+  const reviewedAsset = { id: "a", relativePath: "a/POSE.v2.webp", reviewStatus: "manual" };
+  const assets = [reviewedAsset, { id: "extra", relativePath: "other/pose.v2.png", reviewStatus: "auto" }];
+  assert.deepEqual(classificationCards(project, assets, [data.selections, { ...data.selections, partner: "partner-a" }]), [
+    { asset: reviewedAsset, name: "POSE.v2.webp" },
+    { asset: null, name: "Bpose.v2" }
+  ]);
+  const matches = projectPathMatcher(project);
+  assert.deepEqual(assets.filter((asset) => matches(asset.relativePath)), [reviewedAsset]);
+  const progress = calculateAssetProgress(project, assets);
+  assert.equal(progress.total, 2);
+  assert.equal(progress.overallTotal, 4);
+  assert.equal(progress.classified, 1);
+  assert.equal(progress.censored, 1);
+  assert.deepEqual(progress.groups[0].incomplete.map(({ label, state }) => ({ label, state })), [{ label: "Bpose.v2", state: "unclassified" }]);
+  project.tags[1].values.push({ id: "ambiguous", label: "충돌 표정", value: "Bpose.v2" });
+  assert.equal(findPathRuleCollision(project.tags, project.pathTemplate)?.path, "A/Bpose.v2.png");
+});
+
+test("검열 목록은 대소문자와 구분자 차이를 허용하고 규칙에 없는 경로를 제외한다", () => {
+  const project = {
+    pathTemplate: "{tag:character}/{tag:pose}.{extension}",
+    tags: [
+      { id: "character", values: [{ value: "alice" }, { value: "bob" }] },
+      { id: "pose", values: [{ value: "idle" }, { value: "run" }] },
+      { id: "unused", values: [{ value: "ignored" }] }
+    ]
+  };
+  const matches = projectPathMatcher(project);
+  assert.equal(matches("ALICE\\run.png"), true);
+  assert.equal(matches("bob/idle.webp"), true);
+  assert.equal(matches("charlie/idle.png"), false);
+  assert.equal(matches("alice/jump.png"), false);
+  const matchesImage = projectPathMatcher(project, { requireImageExtension: true });
+  assert.equal(matchesImage("bob/idle.bmp"), true);
+  assert.equal(matchesImage("bob/idle.txt"), false);
 });

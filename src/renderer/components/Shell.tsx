@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Circle, Copy, Eraser, Home as HomeIcon, LayoutGrid, Minus, Paintbrush, RectangleHorizontal, RectangleVertical, RotateCcw, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
-import { shortcutFromEvent, wheelShortcutFromEvent } from "../shared";
+import { shortcutFromEvent, wheelShortcutFromEvent } from "../preferences/shortcuts";
 
 function displayedShortcut(value) {
   return String(value || "").replaceAll("WheelUp", "Wheel↑").replaceAll("WheelDown", "Wheel↓");

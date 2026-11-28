@@ -154,6 +154,9 @@ contextBridge.exposeInMainWorld("aaa", {
   },
   assets: {
     list: (projectId) => ipcRenderer.invoke("assets:list", projectId),
+    classificationCards: (projectId, selections) => ipcRenderer.invoke("assets:classification-cards", projectId, selections),
+    progress: (projectId) => ipcRenderer.invoke("assets:progress", projectId),
+    listForCensorship: (projectId) => ipcRenderer.invoke("assets:list-for-censorship", projectId),
     aiCensor: (input) => ipcRenderer.invoke("assets:ai-censor", input),
     aiLogs: () => ipcRenderer.invoke("assets:ai-logs"),
     cancelAi: () => ipcRenderer.invoke("assets:cancel-ai"),
