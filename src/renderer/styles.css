@@ -1864,7 +1864,8 @@ input:focus, textarea:focus, select:focus {
    margin-right: auto;
 }
 
-.prompt-table-context-menu {
+.prompt-table-context-menu,
+.asset-range-context-menu {
    position: fixed;
    z-index: 120;
    min-width: 130px;
@@ -1876,7 +1877,8 @@ input:focus, textarea:focus, select:focus {
    -webkit-app-region: no-drag;
 }
 
-.prompt-table-context-menu button {
+.prompt-table-context-menu button,
+.asset-range-context-menu button {
    width: 100%;
    height: 34px;
    padding: 0 10px;
@@ -1888,7 +1890,8 @@ input:focus, textarea:focus, select:focus {
    font-size: var(--font-meta);
 }
 
-.prompt-table-context-menu button:hover {
+.prompt-table-context-menu button:hover,
+.asset-range-context-menu button:hover {
    background: var(--bg-hover);
 }
 
