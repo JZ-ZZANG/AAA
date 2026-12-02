@@ -2,14 +2,29 @@ import { useEffect, useMemo, useState } from "react";
 import { LayoutGrid, RectangleHorizontal, RectangleVertical, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
 import { DeleteConfirmModal } from "../components/Shell";
 import { AssetSettings } from "../features/classification/AssetSettings";
-import { classificationTagAreas, combinations } from "../features/classification/layout";
+import { classificationProjectAreas, combinations } from "../features/classification/layout";
+import { classificationPathRules } from "../features/classification/path-rule-editor";
 
 function Classification({ project, layout, onLayoutChange, onSaved }) {
-  const ruleTags = useMemo(() => project.tags.filter((tag) => project.pathTemplate.includes(`{tag:${tag.id}}`)), [project.tags, project.pathTemplate]);
-  const { sidebarTagIds, cardTagIds, topbarTagIds } = useMemo(() => classificationTagAreas(ruleTags, { sidebarTagIds: layout.sidebarTagIds, topbarTagIds: layout.topbarTagIds }), [ruleTags, layout.sidebarTagIds, layout.topbarTagIds]);
-  const sidebarTags = ruleTags.filter((tag) => sidebarTagIds.includes(tag.id));
-  const topbarTags = ruleTags.filter((tag) => topbarTagIds.includes(tag.id));
-  const [selections, setSelections] = useState(() => Object.fromEntries(project.tags.map((tag) => [tag.id, tag.values[0]?.id || ""])));
+  const [selectedValues, setSelections] = useState<Record<string, string>>({});
+  const selections = useMemo(() => Object.fromEntries(project.tags.map((tag) => [
+    tag.id, tag.values.some((value) => value.id === selectedValues[tag.id]) ? selectedValues[tag.id] : tag.values[0]?.id || ""
+  ])), [project.tags, selectedValues]);
+  const pathRules = useMemo(() => classificationPathRules(project.pathTemplate, project.tags), [project.pathTemplate, project.tags]);
+  const { ruleTags, sidebarTagIds, cardTagIds, topbarTagIds } = useMemo(
+    () => classificationProjectAreas(project.tags, pathRules, layout),
+    [project.tags, pathRules, layout.sidebarTagIds, layout.topbarTagIds]
+  );
+  const activeRules = useMemo(() => pathRules.filter((rule) => rule.tags.every((tag) =>
+    !rule.groupTagIds.includes(tag.id) || cardTagIds.includes(tag.id) || tag.values.some((value) => value.id === selections[tag.id])
+  )), [pathRules, cardTagIds, selections]);
+  const visibleTagIds = new Set([
+    ...pathRules.flatMap((rule) => rule.groupTagIds),
+    ...activeRules.flatMap((rule) => rule.tags.map((tag) => tag.id))
+  ]);
+  const visibleTags = ruleTags.filter((tag) => visibleTagIds.has(tag.id));
+  const sidebarTags = visibleTags.filter((tag) => sidebarTagIds.includes(tag.id));
+  const topbarTags = visibleTags.filter((tag) => topbarTagIds.includes(tag.id));
   const [cardDetails, setCardDetails] = useState(null);
   const [inventoryVersion, setInventoryVersion] = useState(0);
   const [status, setStatus] = useState("");
@@ -18,10 +33,14 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
-  const cards = useMemo(() => combinations(ruleTags.filter((tag) => cardTagIds.includes(tag.id))), [ruleTags, cardTagIds]);
+  const cards = useMemo(() => activeRules.flatMap((rule) =>
+    combinations(rule.tags.filter((tag) => cardTagIds.includes(tag.id))).map((card) => ({ ...card, ruleId: rule.id }))
+  ), [activeRules, cardTagIds]);
   const sidebarOptions = combinations(sidebarTags);
-  const cardSelections = useMemo(() => cards.map((card) => ({ ...selections, ...card.selections })), [cards, selections]);
-  const boardReady = Boolean(project.savePath && project.tags.length && project.pathTemplate);
+  const cardSelections = useMemo(() => cards.map((card) => ({
+    ruleId: card.ruleId, selections: { ...selections, ...card.selections }
+  })), [cards, selections]);
+  const boardReady = Boolean(project.savePath && project.tags.length && pathRules.length);
   const refreshInventory = () => setInventoryVersion((current) => current + 1);
   const ratioLabels = { square: "정사각형", portrait: "세로", landscape: "가로" };
 
@@ -51,24 +70,16 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
     if (!boardReady) return;
     let active = true;
     window.aaa.assets.classificationCards(project.id, cardSelections).then((items) => {
-      if (active) setCardDetails({ projectId: project.id, selections: cardSelections, items });
+      if (active) setCardDetails({ projectId: project.id, updatedAt: project.updatedAt, selections: cardSelections, items });
     }).catch((error) => { if (active) setStatus(error.message); });
     return () => { active = false; };
   }, [boardReady, project.id, project.updatedAt, cardSelections, inventoryVersion]);
-
-  useEffect(() => {
-    setSelections((current) => {
-      const next = Object.fromEntries(project.tags.map((tag) => [tag.id, tag.values.some((value) => value.id === current[tag.id]) ? current[tag.id] : tag.values[0]?.id || ""]));
-      const unchanged = Object.keys(current).length === project.tags.length && project.tags.every((tag) => current[tag.id] === next[tag.id]);
-      return unchanged ? current : next;
-    });
-  }, [project.tags]);
 
   async function classifyFile(file, card, cardKey, overwrite = false) {
     setSavingCard(cardKey);
     try {
       const selectedValues = { ...selections, ...card.selections };
-      const result = await window.aaa.assets.classify({ projectId: project.id, sourcePath: window.aaa.getPathForFile(file), selections: selectedValues, overwrite });
+      const result = await window.aaa.assets.classify({ projectId: project.id, sourcePath: window.aaa.getPathForFile(file), selections: selectedValues, ruleId: card.ruleId, overwrite });
       if (result.collision) {
         if (confirm(`${result.relativePath} 파일이 이미 있습니다. 교체할까요?`)) await classifyFile(file, card, cardKey, true);
         return;
@@ -102,11 +113,16 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
   return <><div className="asset-board with-sidebar" style={{ "--board-columns": layout.columns, "--asset-ratio": layout.ratio === "portrait" ? "832 / 1216" : layout.ratio === "landscape" ? "1216 / 832" : "1 / 1" } as React.CSSProperties}>
     <aside className="board-sidebar"><div className="sidebar-layout-controls"><button aria-label={`${layout.columns}단`} data-tooltip={`${layout.columns}단`} onClick={cycleColumns}><LayoutGrid size={17} /><span>{layout.columns}</span></button><button aria-label={ratioLabels[layout.ratio]} data-tooltip={ratioLabels[layout.ratio]} onClick={cycleRatio}>{layout.ratio === "landscape" ? <RectangleHorizontal size={19} /> : layout.ratio === "portrait" ? <RectangleVertical size={19} /> : <Square size={17} />}</button><button aria-label="설정" data-tooltip="설정" onClick={() => setViewSettingsOpen(true)}><SettingsIcon size={17} /></button></div>{sidebarTags.length > 0 && <div className="sidebar-option-list"><strong>{sidebarTags.map((tag) => tag.name).join(" · ")}</strong>{sidebarOptions.map((option) => { const active = Object.entries(option.selections).every(([tagId, valueId]) => selections[tagId] === valueId); return <button className={active ? "active" : ""} key={Object.values(option.selections).join(":")} onClick={() => setSelections({ ...selections, ...option.selections })}><SelectionCaption tags={sidebarTags} selections={option.selections} /></button>; })}</div>}</aside>
     <section className="board-content">
-      {topbarTags.length > 0 && <div className="board-filters">{topbarTags.map((tag) => <div className="filter-group" key={tag.id}><strong>{tag.name}</strong><div>{tag.values.map((value) => <button className={selections[tag.id] === value.id ? "active" : ""} key={value.id} onClick={() => setSelections({ ...selections, [tag.id]: value.id })}><ValueCaption value={value} /></button>)}</div></div>)}</div>}
+      {topbarTags.length > 0 && <div className="board-filters">
+        {topbarTags.map((tag) => <div className="filter-group" key={tag.id}><strong>{tag.name}</strong><div>{tag.values.map((value) => <button className={selections[tag.id] === value.id ? "active" : ""} key={value.id} onClick={() => setSelections({ ...selections, [tag.id]: value.id })}><ValueCaption value={value} /></button>)}</div></div>)}
+      </div>}
       {status && <p className="board-status">{status}</p>}
-      {!boardReady ? <div className="empty-state">저장위치와 규칙을 설정해 주세요</div> : <div className="board-grid">{cards.map((card, index) => {
-        const cardKey = Object.values(card.selections).join(":") || String(index);
-        const details = cardDetails?.projectId === project.id && cardDetails.selections === cardSelections ? cardDetails.items[index] : null;
+      {!boardReady ? <div className="empty-state">저장위치와 규칙을 설정해 주세요</div> : !cards.length
+        ? <div className="empty-state">선택한 분류 값에 해당하는 카드가 없습니다.</div>
+        : <div className="board-grid">{cards.map((card, index) => {
+        const cardKey = JSON.stringify([card.ruleId, cardSelections[index].selections]);
+        const details = cardDetails?.projectId === project.id && cardDetails.updatedAt === project.updatedAt
+          && cardDetails.selections === cardSelections ? cardDetails.items[index] : null;
         const existing = details?.asset;
         const displayedName = details?.name;
         return <article

@@ -7,6 +7,22 @@ const { copyClassifiedAsset, renderRelativePath } = require("../electron-dist/cl
 const { classificationCards, findPathRuleCollision, projectPathMatcher } = require("../electron-dist/asset-path-rules.cjs");
 const { calculateAssetProgress } = require("../electron-dist/asset-progress.cjs");
 
+test("같은 분류 기준을 경로에 반복하면 구간 안에서도 같은 값을 사용한다", () => {
+  const project = {
+    name: "작품",
+    pathTemplate: "{group:scene:1}_{tag:scene}.{extension}",
+    tags: [{
+      id: "scene", name: "상황", groupBreaks: [2],
+      values: [{ id: "walk", value: "walk" }, { id: "idle", value: "idle" }, { id: "run", value: "run" }]
+    }]
+  };
+  assert.equal(calculateAssetProgress(project, []).total, 2);
+  const matches = projectPathMatcher(project);
+  assert.equal(matches("walk_walk.png"), true);
+  assert.equal(matches("walk_idle.png"), false);
+  assert.equal(matches("run_run.png"), false);
+});
+
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaa-classification-"));
   const source = path.join(root, "source.png");

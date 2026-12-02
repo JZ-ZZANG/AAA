@@ -4,10 +4,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
+const crypto = require("node:crypto");
 const { Store } = require("../electron-dist/store.cjs");
 const { projectRoot, originAssetRoot, cleanedAssetRoot } = require("../electron/project-paths.cts");
-const { classificationCards, findPathRuleCollision, projectPathMatcher } = require("../electron-dist/asset-path-rules.cjs");
+const { classificationCards, findPathRuleCollision, projectPathMatcher, projectPathRules, restorePathTemplate } = require("../electron-dist/asset-path-rules.cjs");
 const { calculateAssetProgress } = require("../electron-dist/asset-progress.cjs");
+const { copyClassifiedAsset } = require("../electron-dist/classification.cjs");
+const { createZip, readArchive, safeArchiveName } = require("../electron-dist/project-archive.cjs");
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaa-project-activation-"));
@@ -16,8 +19,9 @@ function fixture(t) {
   const handlers = new Map();
   const source = fs.readFileSync(path.join(__dirname, "../electron/main.cts"), "utf8");
   const context = vm.createContext({
-    fs, path, store, originAssetRoot, cleanedAssetRoot,
-    classificationCards, findPathRuleCollision, projectPathMatcher, calculateAssetProgress,
+    fs, path, store, crypto, Buffer, originAssetRoot, cleanedAssetRoot,
+    classificationCards, findPathRuleCollision, projectPathMatcher, projectPathRules, restorePathTemplate, calculateAssetProgress,
+    copyClassifiedAsset, createZip, readArchive, safeArchiveName,
     PROJECT_EXTENSIONS: new Set([".png", ".jpg", "original"]),
     IMAGE_EXTENSIONS: new Set([".png", ".jpg"]),
     app: { getPath: () => root },
@@ -26,11 +30,12 @@ function fixture(t) {
   for (const [startText, endText] of [
     ["function requiredText(", "function stickerRoot("],
     ["function projectFolderName(", "async function ensureCensorshipCopy("],
-    ["function validateProjectConfig(", "async function archiveEntry("],
+    ["function validateProjectConfig(", "const GLOBAL_BACKUP_FORMAT"],
     ['  ipcMain.handle("projects:create"', '  ipcMain.handle("path-rules:preview"'],
     ['  ipcMain.handle("works:get"', '  ipcMain.handle("works:list-images"'],
     ['  ipcMain.handle("works:add-image"', '  ipcMain.handle("works:delete-image"'],
-    ['  ipcMain.handle("assets:classification-cards"', '  ipcMain.handle("assets:ai-logs"']
+    ['  ipcMain.handle("assets:classification-cards"', '  ipcMain.handle("assets:ai-logs"'],
+    ['  ipcMain.handle("assets:classify"', '  ipcMain.on("window:minimize"']
   ]) {
     const start = source.indexOf(startText);
     const end = source.indexOf(endText, start);
@@ -49,7 +54,8 @@ function fixture(t) {
       };
     }
   });
-  return { root, store, call, api };
+  const archive = vm.runInContext("({ buildProjectArchive, restoreProjectArchive })", context);
+  return { root, store, call, api, archive };
 }
 
 test("이름만으로 프로젝트를 생성하고 에셋 폴더 없이 프로젝트를 저장한다", async (t) => {
@@ -177,4 +183,67 @@ test("저장 핸들러가 충돌을 검증하고 프리로드를 통해 기존 �
   assert.equal(progress.complete, 1);
   assert.equal(progress.groups[0].incomplete[0].state, "uncensored");
   assert.equal(store.db.prepare("SELECT value FROM tag_values WHERE id = ?").get("alice").value, "앨리스=Alice");
+});
+
+test("구간별 저장 규칙으로 분류하고 여러 규칙과 구분선을 ZIP 복원에서도 유지한다", async (t) => {
+  const { root, api, archive } = fixture(t);
+  const project = await api.projects.create({ name: "작품" });
+  const tags = [
+    { id: "category", name: "분류기준1", groupBreaks: [2], values: [
+      { id: "a", label: "A", value: "first" }, { id: "b", label: "B", value: "second" }, { id: "c", label: "C", value: "third" }
+    ] },
+    { id: "regular", name: "분류기준2", values: [{ id: "idle", label: "기본", value: "Idle" }, { id: "sit", label: "앉기", value: "Sit" }] },
+    { id: "extra", name: "분류기준3", values: [{ id: "logo", label: "로고", value: "Logo" }] }
+  ];
+  const first = "{group:category:1}/{tag:regular}.{extension}";
+  const second = "{group:category:2}/{tag:extra}.{extension}";
+  const saved = await api.projects.save({ ...project, tags, savePath: path.join(root, "assets"), pathTemplate: [first, second].join("\n") });
+  assert.deepEqual(saved.tags[0].groupBreaks, [2]);
+  assert.equal(saved.pathTemplate, [first, second].join("\n"));
+  const sourcePath = path.join(root, "original.jpg");
+  fs.writeFileSync(sourcePath, "image");
+  const selections = { category: "c", extra: "logo" };
+  const result = await api.assets.classify({ projectId: saved.id, sourcePath, selections, ruleId: second });
+  assert.equal(result.relativePath, path.join("third", "Logo.jpg"));
+  assert.equal(fs.readFileSync(result.destination, "utf8"), "image");
+  await assert.rejects(() => api.assets.classify({ projectId: saved.id, sourcePath, selections, ruleId: first }), /맞는 저장 규칙이 없습니다/);
+  const cards = await api.assets.classificationCards(saved.id, [
+    { selections, ruleId: second }, { selections: { category: "a", regular: "idle" }, ruleId: first },
+    { selections: { category: "b", regular: "sit" }, ruleId: first }
+  ]);
+  assert.equal(cards[0].asset.id, result.asset.id);
+  assert.deepEqual(cards.map((card) => card.name), ["Logo.jpg", "Idle", "Sit"]);
+  assert.equal((await api.assets.listForCensorship(saved.id))[0].id, result.asset.id);
+  const matches = projectPathMatcher(saved, { requireImageExtension: true });
+  assert.equal(matches("first/Idle.jpg"), true);
+  assert.equal(matches("third/Logo.jpg"), true);
+  assert.equal(matches("third/Idle.jpg"), false);
+  assert.equal(matches("second/Logo.jpg"), false);
+  const progress = await api.assets.progress(saved.id);
+  assert.equal(progress.total, 5);
+  assert.deepEqual(progress.groups.map(({ name, total, complete }) => [name, total, complete]), [["A", 2, 0], ["B", 2, 0], ["C", 1, 1]]);
+
+  const archivePath = path.join(root, "project.zip");
+  fs.writeFileSync(archivePath, await archive.buildProjectArchive(saved));
+  const restored = await archive.restoreProjectArchive(archivePath, root);
+  const [category, regular, extra] = restored.tags;
+  assert.deepEqual(category.groupBreaks, [2]);
+  assert.equal(restored.pathTemplate, [`{group:${category.id}:1}/{tag:${regular.id}}.{extension}`, `{group:${category.id}:2}/{tag:${extra.id}}.{extension}`].join("\n"));
+  const [restoredCard] = await api.assets.classificationCards(restored.id, [{ [category.id]: category.values[2].id, [extra.id]: extra.values[0].id }]);
+  assert.equal(restoredCard.asset.relativePath, result.relativePath);
+});
+
+test("구간 번호와 여러 규칙의 경로 충돌을 확인한 후에만 저장한다", async (t) => {
+  const { root, store, api } = fixture(t);
+  const project = await api.projects.create({ name: "작품" });
+  const tags = [
+    { id: "category", name: "분류", groupBreaks: [1], values: [{ id: "a", label: "A", value: "First" }, { id: "b", label: "B", value: "Second" }] },
+    { id: "scene", name: "상황", values: [{ id: "idle", label: "기본", value: "Idle" }] }
+  ];
+  const first = "{group:category:1}/{tag:scene}.{extension}";
+  const saved = await api.projects.save({ ...project, tags, savePath: root, pathTemplate: first });
+  await assert.rejects(() => api.projects.save({ ...saved, pathTemplate: first + "\nfirst\\{tag:scene}.{extension}" }), /저장 규칙 1.*저장 규칙 2.*같은 경로/);
+  await assert.rejects(() => api.projects.save({ ...saved, pathTemplate: "{group:category:3}.{extension}" }), /존재하지 않는 분류 구간/);
+  await assert.rejects(() => api.projects.save({ ...saved, pathTemplate: "{group:category:1}/{group:category:2}.{extension}" }), /서로 다른 구간/);
+  assert.equal(store.getProject(saved.id).pathTemplate, first);
 });

@@ -25,3 +25,16 @@ export function classificationTagAreas(ruleTags: Pick<Tag, "id">[], layout: Save
   const cardTagIds = ruleTagIds.filter((id) => !sidebarIdSet.has(id) && !topbarIdSet.has(id));
   return { sidebarTagIds, cardTagIds, topbarTagIds };
 }
+
+export function classificationProjectAreas<T extends Tag & { name: string }>(
+  tags: T[], rules: { tags: Pick<Tag, "id">[] }[], layout: SavedTagAreas
+) {
+  const usedIds = new Set(rules.flatMap((rule) => rule.tags.map((tag) => tag.id)));
+  const ruleTags = tags.filter((tag) => usedIds.has(tag.id));
+  const defaults = classificationTagAreas(rules[0]?.tags ?? [], layout);
+  const areas = classificationTagAreas(ruleTags, {
+    sidebarTagIds: layout.sidebarTagIds ?? defaults.sidebarTagIds,
+    topbarTagIds: layout.topbarTagIds ?? defaults.topbarTagIds
+  });
+  return { ruleTags, ...areas };
+}

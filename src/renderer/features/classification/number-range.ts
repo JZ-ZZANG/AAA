@@ -1,6 +1,6 @@
 const MAX_RANGE_ITEMS = 1000;
 
-function parseNumberRange(line: string) {
+export function parseNumberRange(line: string) {
   if (line.includes("\n")) return null;
   const match = /^\s*(\d+)\s*(?:\.\.|~)\s*(\d+)\s*$/.exec(line);
   if (!match) return null;

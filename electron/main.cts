@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { Store } = require("./store.cjs");
 const { copyClassifiedAsset, renderRelativePath, IMAGE_EXTENSIONS, PROJECT_EXTENSIONS } = require("./classification.cjs");
-const { classificationCards, findPathRuleCollision, projectPathMatcher, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
+const { classificationCards, findPathRuleCollision, projectPathMatcher, projectPathRules, restorePathTemplate, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
 const { calculateAssetProgress } = require("./asset-progress.cjs");
 const { scanProjectInventory, refreshTrackedFiles } = require("./external-sync.cjs");
 const { createAnimation, saveGeneratedAnimation } = require("./gif.cjs");
@@ -242,19 +242,29 @@ function validateProjectConfig(input) {
       valuesSeen.add(value);
       return { id: requiredText(item?.id, "분류 값 ID"), label, value };
     });
-    return { id: requiredText(tag?.id, "분류 기준 ID"), name: tagName, values };
+    const groupBreaks = tag.groupBreaks ?? [];
+    if (!Array.isArray(groupBreaks) || groupBreaks.some((index, position) =>
+      !Number.isInteger(index) || index < (groupBreaks[position - 1] ?? 0) || index > values.length
+    )) throw new Error(`${tagName}의 구분선 위치를 확인해 주세요.`);
+    return { id: requiredText(tag?.id, "분류 기준 ID"), name: tagName, values, groupBreaks };
   });
-  const pathTemplate = typeof input?.pathTemplate === "string" ? input.pathTemplate.trim() : "";
+  const pathTemplate = typeof input?.pathTemplate === "string"
+    ? input.pathTemplate.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join("\n")
+    : "";
   const externalTracking = input?.externalTracking === true;
+  const pathRules = projectPathRules({ pathTemplate, tags });
   const validTagIds = new Set(tags.map((tag) => tag.id));
-  if (pathTemplate) {
-    const references = [...pathTemplate.matchAll(/\{tag:([^}]+)\}/g)].map((match) => match[1]);
-    if (references.some((tagId) => !validTagIds.has(tagId))) throw new Error("삭제된 분류 기준이 저장 규칙에 남아 있습니다.");
-    if (!pathTemplate.endsWith(".{extension}")) throw new Error("저장 규칙은 고정 확장자로 끝나야 합니다.");
-    const withoutTokens = pathTemplate.replace(/\{tag:[^}]+\}/g, "").replaceAll("{extension}", "");
-    if (/[{}]/.test(withoutTokens)) throw new Error("저장 규칙에 알 수 없는 항목이 있습니다.");
-    const collision = findPathRuleCollision(tags, pathTemplate);
-    if (collision) throw new Error(`에셋 저장 규칙에서 서로 다른 조합이 같은 경로를 만듭니다: ${collision.path} (${collision.first.join(", ")} / ${collision.second.join(", ")})`);
+  for (const { name, template } of pathRules) {
+    const references = [...template.matchAll(/\{tag:([^}]+)\}/g)].map((match) => match[1]);
+    if (references.some((tagId) => !validTagIds.has(tagId))) throw new Error(`${name}에 삭제된 분류 기준이 남아 있습니다.`);
+    if (!template.endsWith(".{extension}")) throw new Error(`${name}은 확장자 항목으로 끝나야 합니다.`);
+    const withoutTokens = template.replace(/\{tag:[^}]+\}/g, "").replaceAll("{extension}", "");
+    if (/[{}]/.test(withoutTokens)) throw new Error(`${name}에 알 수 없는 분류 기준이나 구간이 있습니다.`);
+  }
+  const collision = findPathRuleCollision(tags, pathRules);
+  if (collision) {
+    if (collision.firstRule) throw new Error(`${collision.firstRule}와 ${collision.secondRule}가 같은 경로를 사용합니다. ${collision.path}`);
+    throw new Error(`에셋 저장 규칙에서 서로 다른 조합이 같은 경로를 만듭니다: ${collision.path} (${collision.first.join(", ")} / ${collision.second.join(", ")})`);
   }
   const censorshipConfig = input?.censorshipConfig && typeof input.censorshipConfig === "object" ? input.censorshipConfig : {};
   censorshipConfig.enabled = Boolean(savePath) && censorshipConfig.enabled === true;
@@ -339,11 +349,14 @@ async function restoreProjectArchive(archivePath, parentPathValue) {
     if (manifest.project.censorshipConfig?.enabled === true) await fs.promises.mkdir(cleanedAssetRoot({ savePath }), { recursive: true });
     const tagIds = new Map();
     const tags = (Array.isArray(manifest.project.tags) ? manifest.project.tags : []).map((tag) => {
-      const id = crypto.randomUUID(); tagIds.set(tag.id, id);
-      return { id, name: tag.name, values: (tag.values || []).map((value) => ({ id: crypto.randomUUID(), label: value.label, value: value.value })) };
+      const id = crypto.randomUUID();
+      tagIds.set(tag.id, id);
+      const values = (tag.values || []).map((value) => ({ id: crypto.randomUUID(), label: value.label, value: value.value }));
+      return { id, name: tag.name, values, groupBreaks: tag.groupBreaks };
     });
-    let pathTemplate = String(manifest.project.pathTemplate || "");
-    tagIds.forEach((next, previous) => { pathTemplate = pathTemplate.replaceAll(`{tag:${previous}}`, `{tag:${next}}`); });
+    const pathTemplate = restorePathTemplate(manifest.project.pathTemplate, manifest.project.pathBindings)
+      .replace(/\{tag:([^}]+)\}/g, (token, id) => tagIds.has(id) ? `{tag:${tagIds.get(id)}}` : token)
+      .replace(/\{group:([^{}]+):(\d+)\}/g, (token, id, group) => tagIds.has(id) ? `{group:${tagIds.get(id)}:${group}}` : token);
     createdProject = store.createProject({ name, savePath, censorshipConfig: manifest.project.censorshipConfig || {} });
     store.saveProject(validateProjectConfig({ ...createdProject, tags, pathTemplate, externalTracking: false, censorshipConfig: manifest.project.censorshipConfig || {} }));
     const restoreFolders = (items, type) => {
@@ -841,7 +854,7 @@ function registerIpc() {
   });
   ipcMain.handle("path-rules:preview", (_event, input) => {
     const project = validateProjectConfig(input.project);
-    return renderRelativePath(project, input.selections || {}, "preview.png");
+    return renderRelativePath(project, input.selections || {}, "preview.png", input?.ruleId);
   });
   ipcMain.handle("prompts:list", (_event, projectId) => store.listPrompts(requiredText(projectId, "프로젝트 ID")));
   ipcMain.handle("prompts:get", (_event, id) => store.getPrompt(requiredText(id, "프롬프트 ID")));
@@ -1264,6 +1277,7 @@ function registerIpc() {
       project,
       sourcePath: requiredText(input?.sourcePath, "원본 파일"),
       selections: input?.selections || {},
+      ruleId: input?.ruleId,
       overwrite: input?.overwrite === true
     });
     if (result.collision) return result;

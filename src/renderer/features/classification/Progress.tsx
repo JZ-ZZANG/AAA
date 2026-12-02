@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
 
+function ProgressGroups({ groups, primaryName }) {
+  return <section className="progress-groups">{groups.map((group) => {
+    const percentage = group.total ? Math.round(group.complete / group.total * 100) : 0;
+    return <article className="progress-group" key={group.valueId || "project"}><header><div><small>{group.primaryName || primaryName}</small><h2>{group.name}</h2></div><strong>{group.complete} / {group.total}</strong></header><div className="progress-track small"><div className="progress-fill" style={{ width: `${percentage}%` }} /></div>{group.incomplete.length ? <ul>{group.incomplete.map((item) => <li className={item.state} key={item.key}>{item.label}</li>)}</ul> : <p className="complete-label">완료</p>}</article>;
+  })}</section>;
+}
+
 function Progress({ project, refreshVersion }) {
   const [progress, setProgress] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -28,10 +35,7 @@ function Progress({ project, refreshVersion }) {
 
   return <div className="progress-page">
     <section className="progress-summary"><div className="progress-number"><strong>{percentage}%</strong><span>전체 진행률</span></div><div><div className="progress-track"><div className="progress-fill" style={{ width: `${percentage}%` }} /></div><p>{progress.complete} / {progress.overallTotal}</p></div><div className="progress-breakdown"><article><header><span>분류 진행률</span><strong>{classificationPercentage}%</strong></header><div className="progress-track small"><div className="progress-fill classification" style={{ width: `${classificationPercentage}%` }} /></div><p>{progress.classified} / {progress.total}</p></article><article className={!project.censorshipConfig.enabled ? "disabled" : ""}><header><span>검열 진행률</span><strong>{project.censorshipConfig.enabled ? `${censorshipPercentage}%` : "비활성화"}</strong></header><div className="progress-track small"><div className="progress-fill censorship" style={{ width: project.censorshipConfig.enabled ? `${censorshipPercentage}%` : "0%" }} /></div><p>{project.censorshipConfig.enabled ? `${progress.censored} / ${progress.total}` : "전체 진행률에서 제외"}</p></article></div></section>
-    <section className="progress-groups">{progress.groups.map((group) => {
-      const groupPercentage = group.total ? Math.round(group.complete / group.total * 100) : 0;
-      return <article className="progress-group" key={group.valueId || "project"}><header><div><small>{progress.primaryName}</small><h2>{group.name}</h2></div><strong>{group.complete} / {group.total}</strong></header><div className="progress-track small"><div className="progress-fill" style={{ width: `${groupPercentage}%` }} /></div>{group.incomplete.length ? <ul>{group.incomplete.map((item) => <li className={item.state} key={item.key}>{item.label}</li>)}</ul> : <p className="complete-label">완료</p>}</article>;
-    })}</section>
+    <ProgressGroups groups={progress.groups} primaryName={progress.primaryName} />
   </div>;
 }
 

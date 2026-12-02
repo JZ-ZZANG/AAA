@@ -2605,11 +2605,64 @@ input:focus, textarea:focus, select:focus {
    height: 48px;
 }
 
-.tag-card textarea {
+.tag-values-editor {
+   position: relative;
    grid-column: 1 / -1;
    grid-row: 2;
    min-width: 0;
+   border-radius: var(--radius-sm);
+   background: var(--bg-input);
+}
+
+.tag-values-editor > textarea,
+.tag-values-preview {
+   display: block;
+   padding: 11px 12px;
+   font-family: inherit;
+   font-size: var(--font-body);
+   font-weight: var(--weight-normal);
+   line-height: 1.5;
+   scrollbar-gutter: stable;
+   white-space: pre-wrap;
+   overflow-wrap: break-word;
+}
+
+.tag-values-editor > textarea {
+   position: relative;
    min-height: 120px;
+}
+
+.tag-values-preview {
+   position: absolute;
+   inset: 1px;
+   margin: 0;
+   overflow: hidden;
+   color: var(--text-main);
+   pointer-events: none;
+}
+
+.tag-values-editor > .tag-values-highlighted {
+   color: transparent;
+   caret-color: var(--text-main);
+   background: transparent;
+}
+
+.tag-values-highlighted::selection {
+   color: HighlightText;
+   background: Highlight;
+}
+
+.tag-value-divider {
+   color: color-mix(in srgb, var(--markdown-quote) 75%, var(--text-main));
+}
+
+.tag-value-range {
+   color: color-mix(in srgb, var(--markdown-heading) 75%, var(--text-main));
+}
+
+@media (forced-colors: active) {
+   .tag-values-preview { display: none; }
+   .tag-values-editor > .tag-values-highlighted { color: CanvasText; }
 }
 
 .tag-card > .remove-button {
@@ -2639,11 +2692,24 @@ input:focus, textarea:focus, select:focus {
    padding: 20px;
 }
 
+.rule-heading {
+   flex-wrap: wrap;
+   gap: 8px;
+}
+
+.asset-rule-row {
+   display: flex;
+   align-items: center;
+   gap: 6px;
+   margin-top: 12px;
+}
+
 .rule-text-field {
    display: grid;
+   flex: 1;
+   min-width: 0;
    grid-template-columns: minmax(0, 1fr) auto;
    align-items: stretch;
-   margin-top: 16px;
    overflow: hidden;
    border: 1px solid var(--border);
    border-radius: var(--radius-sm);

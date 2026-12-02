@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { DeleteConfirmModal } from "../../components/Shell";
 import { EXTENSIONS, ORIGINAL_EXTENSION, TRACKED_EXTENSIONS } from "../../shared/image-formats";
 import { withProjectCensorshipDefaults } from "../censorship/settings";
-import { classificationTagAreas } from "./layout";
-import { findNumberRange } from "./number-range";
-import { editableRule, storedRule } from "./path-rule-editor";
+import { classificationProjectAreas } from "./layout";
+import { findNumberRange, parseNumberRange } from "./number-range";
+import { classificationPathRules, editableRule, isGroupSeparator, parseTagValues, pathRuleTokens, storedRule, tagValueLines } from "./path-rule-editor";
 import { Progress } from "./Progress";
 
 type RangeMenu = NonNullable<ReturnType<typeof findNumberRange>> & {
@@ -20,14 +20,61 @@ function makeId() {
   return crypto.randomUUID();
 }
 
-function tagValueText(item) {
-  const text = item.label === item.value ? item.label : `${item.label || ""}=${item.value || ""}`;
-  return String(text ?? "").replace(/\r\n?/g, "\n");
+function editableRules(project) {
+  const templates = project.pathTemplate.split(/\r?\n/).filter(Boolean);
+  return (templates.length ? templates : [""]).map((template) => ({ id: makeId(), text: editableRule(template, project.tags) }));
+}
+
+function TagValuesInput({ value, onChange, onContextMenu }: {
+  value: string;
+  onChange: (text: string) => void;
+  onContextMenu: (event: MouseEvent<HTMLTextAreaElement>) => void;
+}) {
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const previewRef = useRef<HTMLPreElement>(null);
+  const [composing, setComposing] = useState(false);
+  const lines = value.split("\n").map((text) => ({
+    text,
+    style: isGroupSeparator(text) ? "tag-value-divider" : parseNumberRange(text) ? "tag-value-range" : ""
+  }));
+  const showPreview = !composing && lines.some((line) => line.style);
+
+  function syncPreview() {
+    const input = inputRef.current;
+    const preview = previewRef.current;
+    if (!input || !preview) return;
+    preview.scrollTop = input.scrollTop;
+    preview.scrollLeft = input.scrollLeft;
+  }
+
+  useLayoutEffect(syncPreview, [value, showPreview]);
+
+  return <div className="tag-values-editor">
+    {showPreview && <pre className="tag-values-preview" aria-hidden="true" ref={previewRef}>
+      {lines.map(({ text, style }, index) => <Fragment key={index}>
+        {index > 0 && "\n"}{style ? <span className={style}>{text}</span> : text}
+      </Fragment>)}
+      {value.endsWith("\n") && "\u200b"}
+    </pre>}
+    <textarea
+      ref={inputRef}
+      className={showPreview ? "tag-values-highlighted" : undefined}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      onContextMenu={onContextMenu}
+      onScroll={syncPreview}
+      onCompositionStart={() => setComposing(true)}
+      onCompositionEnd={() => setComposing(false)}
+      placeholder={"키워드=저장값\n---\n키워드=저장값"}
+    />
+  </div>;
 }
 
 function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChanged }) {
   const [draft, setDraft] = useState(() => withProjectCensorshipDefaults(project));
-  const [ruleText, setRuleText] = useState(() => editableRule(project.pathTemplate, project.tags));
+  const [rules, setRules] = useState(() => editableRules(project));
+  const ruleInputs = useRef(new Map<string, HTMLInputElement>());
+  const activeRuleId = useRef("");
   const [message, setMessage] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [rangeMenu, setRangeMenu] = useState<RangeMenu | null>(null);
@@ -36,16 +83,16 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [trackedExtension, setTrackedExtension] = useState(".png");
   const [refreshVersion, setRefreshVersion] = useState(0);
-  const ruleInput = useRef(null);
   const [saving, setSaving] = useState(false);
   const [draftLayout, setDraftLayout] = useState(layout);
-  const template = storedRule(ruleText, draft.tags);
-  const ruleTags = draft.tags.filter((tag) => template.includes(`{tag:${tag.id}}`));
-  const { sidebarTagIds, cardTagIds, topbarTagIds } = classificationTagAreas(ruleTags, draftLayout);
+  const template = rules.map((rule) => storedRule(rule.text, draft.tags)).filter(Boolean).join("\n");
+  const pathRules = classificationPathRules(template, draft.tags);
+  const { ruleTags, sidebarTagIds, cardTagIds, topbarTagIds } = classificationProjectAreas(draft.tags, pathRules, draftLayout);
   const sidebarTags = ruleTags.filter((tag) => sidebarTagIds.includes(tag.id));
   const topbarTags = ruleTags.filter((tag) => topbarTagIds.includes(tag.id));
   const cardTags = ruleTags.filter((tag) => cardTagIds.includes(tag.id));
-  const cardCount = cardTags.reduce((count, tag) => count * tag.values.length, 1);
+  const cardCount = (pathRules[0]?.tags ?? []).filter((tag) => cardTagIds.includes(tag.id))
+    .reduce((count, tag) => count * tag.values.length, 1);
 
   function setTagArea(tagId, area) {
     const nextSidebarTagIds = sidebarTagIds.filter((id) => id !== tagId);
@@ -55,6 +102,36 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     setDraftLayout({ ...draftLayout, sidebarTagIds: nextSidebarTagIds, topbarTagIds: nextTopbarTagIds });
   }
 
+  function editRule(id: string, text: string) {
+    setRules((current) => current.map((rule) => rule.id === id ? { ...rule, text } : rule));
+    setMessage("");
+  }
+
+  function addRule() {
+    const id = makeId();
+    setRules((current) => [...current, { id, text: "" }]);
+    activeRuleId.current = id;
+    requestAnimationFrame(() => ruleInputs.current.get(id)?.focus());
+  }
+
+  function removeRule(id: string) {
+    setRules((current) => current.filter((rule) => rule.id !== id));
+    setMessage("");
+  }
+
+  function insertToken(name: string) {
+    const rule = rules.find((item) => item.id === activeRuleId.current) ?? rules[0];
+    const input = ruleInputs.current.get(rule.id);
+    const token = `{${name}}`;
+    const start = input?.selectionStart ?? rule.text.length;
+    const end = input?.selectionEnd ?? start;
+    editRule(rule.id, `${rule.text.slice(0, start)}${token}${rule.text.slice(end)}`);
+    requestAnimationFrame(() => {
+      input?.focus();
+      input?.setSelectionRange(start + token.length, start + token.length);
+    });
+  }
+
   function updateDirectory(value) {
     setMessage("");
     setDraft({ ...draft, savePath: value });
@@ -62,23 +139,26 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
 
   function updateTag(id, patch) {
     const current = draft.tags.find((tag) => tag.id === id);
-    if (current?.name && typeof patch.name === "string" && current.name !== patch.name) setRuleText((value) => value.replaceAll(`{${current.name}}`, `{${patch.name}}`));
+    if (current?.name && typeof patch.name === "string" && current.name !== patch.name) {
+      const previous = pathRuleTokens([current]);
+      const renamed = pathRuleTokens([{ ...current, name: patch.name }]);
+      if (renamed.length) {
+        const names = new Map(previous.map(({ name }, index) => [name, renamed[index].name]));
+        setRules((items) => items.map((rule) => ({
+          ...rule, text: rule.text.replace(/\{([^{}]+)\}/g, (token, name) => names.has(name) ? `{${names.get(name)}}` : token)
+        })));
+      }
+    }
     setDraft({ ...draft, tags: draft.tags.map((tag) => tag.id === id ? { ...tag, ...patch } : tag) });
   }
 
   function updateValues(tag, text) {
-    const lines = text.split(/\r?\n/);
-    updateTag(tag.id, { values: lines.map((line, index) => {
-      const separator = line.indexOf("=");
-      const label = separator >= 0 ? line.slice(0, separator) : line;
-      const value = separator >= 0 ? line.slice(separator + 1) : line;
-      return { id: tag.values[index]?.id || makeId(), label, value };
-    }) });
+    updateTag(tag.id, parseTagValues(tag, text, makeId));
   }
 
   function showRangeMenu(event: MouseEvent<HTMLTextAreaElement>, tag) {
     const input = event.currentTarget;
-    const range = findNumberRange(tag.values.map(tagValueText), input.selectionStart);
+    const range = findNumberRange(tagValueLines(tag), input.selectionStart);
     if (!range) {
       setRangeMenu(null);
       return;
@@ -102,7 +182,9 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     const { tagId, input, text, lineIndex, start, numbers } = rangeMenu;
     setRangeMenu(null);
     const tag = draft.tags.find((item) => item.id === tagId);
-    const placeholder = tag?.values[lineIndex];
+    if (!tag) return;
+    const valueIndex = lineIndex - tagValueLines(tag).slice(0, lineIndex).filter((line) => line === "---").length;
+    const placeholder = tag.values[valueIndex];
     if (!placeholder || input.value !== text) return;
 
     const entries = numbers.map((number, index) => ({
@@ -110,7 +192,10 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
       label: number,
       value: number
     }));
-    updateTag(tagId, { values: tag.values.toSpliced(lineIndex, 1, ...entries) });
+    updateTag(tagId, {
+      values: tag.values.toSpliced(valueIndex, 1, ...entries),
+      groupBreaks: (tag.groupBreaks ?? []).map((index) => index > valueIndex ? index + entries.length - 1 : index)
+    });
     requestAnimationFrame(() => {
       input.focus({ preventScroll: true });
       input.setSelectionRange(start, start);
@@ -133,11 +218,16 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   }, [rangeMenu]);
 
   function cleanDraft() {
+    const hasValue = (item) => (item.label || "").trim() || (item.value || "").trim();
     return {
       ...draft,
       name: project.name,
-      tags: draft.tags.map((tag) => ({ ...tag, values: tag.values.filter((item) => (item.label || "").trim() || (item.value || "").trim()) })),
-      pathTemplate: storedRule(ruleText, draft.tags),
+      tags: draft.tags.map((tag) => ({
+        ...tag,
+        values: tag.values.filter(hasValue),
+        groupBreaks: (tag.groupBreaks ?? []).map((index) => tag.values.slice(0, index).filter(hasValue).length)
+      })),
+      pathTemplate: template,
       externalTracking: false
     };
   }
@@ -147,31 +237,23 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     try {
       if (!draft.savePath.trim()) throw new Error("에셋 위치를 지정해 주세요.");
       const saved = withProjectCensorshipDefaults(await window.aaa.projects.save(cleanDraft()));
-      setDraft(saved); setRuleText(editableRule(saved.pathTemplate, saved.tags)); setMessage("저장됨"); onLayoutChange(draftLayout); onSaved(saved);
+      setDraft(saved);
+      setRules(editableRules(saved));
+      setMessage("저장됨");
+      onLayoutChange(draftLayout);
+      onSaved(saved);
     } catch (reason) { setMessage(reason.message); }
     finally { setSaving(false); }
   }
 
   function confirmTagDelete() {
     if (!deleteTarget) return;
-    const remainingTags = draft.tags.filter((tag) => tag.id !== deleteTarget.id);
-    const hasDuplicateNames = new Set(draft.tags.map((tag) => tag.name)).size !== draft.tags.length;
-    const internalRule = hasDuplicateNames ? draft.pathTemplate : storedRule(ruleText, draft.tags);
-    const nextInternalRule = internalRule.replaceAll(`{tag:${deleteTarget.id}}`, "");
-    setDraft({ ...draft, tags: remainingTags, pathTemplate: nextInternalRule });
-    setRuleText(editableRule(nextInternalRule, remainingTags));
+    const removed = new Set(pathRuleTokens([deleteTarget]).map(({ name }) => name));
+    setRules((current) => current.map((rule) => ({
+      ...rule, text: rule.text.replace(/\{([^{}]+)\}/g, (token, name) => removed.has(name) ? "" : token)
+    })));
+    setDraft({ ...draft, tags: draft.tags.filter((tag) => tag.id !== deleteTarget.id) });
     setDeleteTarget(null);
-  }
-
-  function insertRuleText(text) {
-    const input = ruleInput.current;
-    const start = input?.selectionStart ?? ruleText.length;
-    const end = input?.selectionEnd ?? ruleText.length;
-    setRuleText(`${ruleText.slice(0, start)}${text}${ruleText.slice(end)}`);
-    requestAnimationFrame(() => {
-      input?.focus();
-      input?.setSelectionRange(start + text.length, start + text.length);
-    });
   }
 
   async function syncExternalFiles() {
@@ -190,16 +272,46 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     <div className="settings-column">
       <section className="settings-main"><div className="asset-location-settings"><label>에셋 위치 지정<div className="directory-field"><input readOnly value={draft.savePath} /><button type="button" className="outline-button" onClick={async () => { const value = await window.aaa.chooseDirectory(); if (value) updateDirectory(value); }}>찾아보기</button><button type="button" className="outline-button" disabled={!draft.savePath} onClick={async () => { try { await window.aaa.openDirectory(draft.savePath); setMessage(""); } catch (reason) { setMessage(reason.message); } }}>폴더 열기</button></div></label><label>검열 에셋 저장 형식<select value={draft.censorshipConfig.enabled ? draft.censorshipConfig.outputExtension || ".png" : "none"} onChange={(event) => setDraft({ ...draft, censorshipConfig: { ...draft.censorshipConfig, enabled: event.target.value !== "none", ...(event.target.value !== "none" ? { outputExtension: event.target.value } : {}) } })}><option value="none">검열 없음</option><option value={ORIGINAL_EXTENSION}>원본과 동일</option>{EXTENSIONS.map((extension) => <option value={extension} key={extension}>{extension.slice(1).toUpperCase()}</option>)}</select></label></div></section>
       <section className="classification-settings"><div className="settings-heading"><h2>에셋 분류 기준</h2><button className="outline-button" onClick={() => setDraft({ ...draft, tags: [...draft.tags, { id: makeId(), name: "", values: [{ id: makeId(), label: "", value: "" }] }] })}>＋ 추가</button></div><div className="tag-list">{draft.tags.map((tag) => <article className="tag-card" key={tag.id}><input className="tag-name" value={tag.name} onChange={(event) => updateTag(tag.id, { name: event.target.value })} placeholder="에셋 분류 키워드" />
-        <textarea
-          value={tag.values.map(tagValueText).join("\n")}
-          onChange={(event) => updateValues(tag, event.target.value)}
+        <TagValuesInput
+          value={tagValueLines(tag).join("\n")}
+          onChange={(text) => updateValues(tag, text)}
           onContextMenu={(event) => showRangeMenu(event, tag)}
-          placeholder="키워드=저장값"
         />
         <button className="remove-button" aria-label={`${tag.name || "에셋 분류 기준"} 삭제`} onClick={() => setDeleteTarget(tag)}>×</button></article>)}</div></section>
-      <section className="classification-settings"><div className="settings-heading"><h2>표시 영역</h2></div><p>저장 규칙에 포함된 각 기준을 표시할 영역을 선택하세요.</p><div className="classification-area-options">{ruleTags.map((tag) => { const area = sidebarTagIds.includes(tag.id) ? "sidebar" : topbarTagIds.includes(tag.id) ? "topbar" : "card"; return <article className="classification-area-row" key={tag.id}><span className="classification-area-meta"><strong>{tag.name}</strong><small>{tag.values.length}개 값</small></span><div className="classification-area-choices" role="radiogroup" aria-label={`${tag.name} 표시 영역`}>{[["sidebar", "사이드바"], ["topbar", "상단바"], ["card", "카드"]].map(([value, label]) => <button type="button" role="radio" aria-checked={area === value} className={area === value ? "active" : ""} key={value} onClick={() => setTagArea(tag.id, value)}>{label}</button>)}</div></article>; })}</div><div className="classification-view-summary"><span>현재 배치</span><strong>사이드바 {sidebarTags.length} · 상단바 {topbarTags.length} · 카드 {cardTags.length}</strong><small>카드 {cardCount.toLocaleString()}개</small></div></section>
+      <section className="classification-settings"><div className="settings-heading"><h2>표시 영역</h2></div><p>저장 규칙에 포함된 각 기준을 표시할 영역을 선택하세요.</p><div className="classification-area-options">{ruleTags.map((tag) => { const area = sidebarTagIds.includes(tag.id) ? "sidebar" : topbarTagIds.includes(tag.id) ? "topbar" : "card"; return <article className="classification-area-row" key={tag.id}><span className="classification-area-meta"><strong>{tag.name}</strong><small>{tag.values.length}개 값</small></span><div className="classification-area-choices" role="radiogroup" aria-label={`${tag.name} 표시 영역`}>{[["sidebar", "사이드바"], ["topbar", "상단바"], ["card", "카드"]].map(([value, label]) => <button type="button" role="radio" aria-checked={area === value} className={area === value ? "active" : ""} key={value} onClick={() => setTagArea(tag.id, value)}>{label}</button>)}</div></article>; })}</div><div className="classification-view-summary"><span>현재 배치</span><strong>사이드바 {sidebarTags.length} · 상단바 {topbarTags.length} · 카드 {cardTags.length}</strong>{pathRules.length === 1 && <small>카드 {cardCount.toLocaleString()}개</small>}</div></section>
     </div>
-    <aside className="settings-side-column"><section className="rule-card"><div className="rule-heading"><h2>에셋 저장 규칙</h2></div><div className="rule-text-field"><input ref={ruleInput} value={ruleText} onChange={(event) => setRuleText(event.target.value)} spellCheck="false" /><span>.확장자</span></div><div className="token-list">{draft.tags.map((tag) => tag.name && <button key={tag.id} onClick={() => insertRuleText(`{${tag.name}}`)}>{tag.name}</button>)}</div>{message && <p className={message === "저장됨" || message.endsWith("갱신됨") ? "success" : "error"}>{message}</p>}<button className="primary-button full" disabled={saving || !draft.savePath} onClick={save}>{saving ? "저장 중" : project.savePath ? "설정 저장" : "에셋 활성화"}</button></section><section className="progress-launch-card"><h2>에셋 작업률</h2><button className="outline-button full" disabled={!project.savePath} onClick={() => setShowProgressModal(true)}>에셋 작업률 확인</button>{showProgressModal && <div className="modal-backdrop progress-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowProgressModal(false)}><section className="modal progress-modal"><div className="modal-heading"><h2>에셋 작업률</h2><button className="modal-close" onClick={() => setShowProgressModal(false)}>×</button></div><div className="progress-modal-content"><Progress project={project} refreshVersion={refreshVersion} /></div></section></div>}</section><section className="progress-launch-card"><h2>외부 변경 추적</h2><button className="outline-button full" disabled={syncingExternal || saving || !project.savePath || draft.savePath !== project.savePath} onClick={() => setShowSyncModal(true)}>{syncingExternal ? "갱신 중" : "외부 변경 추적 갱신"}</button>{draft.savePath !== project.savePath && <p>변경한 에셋 위치를 먼저 저장해 주세요.</p>}</section></aside>
+    <aside className="settings-side-column">
+      <section className="rule-card">
+        <div className="rule-heading">
+          <h2>에셋 저장 규칙</h2>
+          <button type="button" className="outline-button" onClick={addRule}>＋ 규칙 추가</button>
+        </div>
+        {rules.map((rule, index) => <div className="asset-rule-row" key={rule.id}>
+          <div className="rule-text-field">
+            <input
+              ref={(input) => {
+                if (input) ruleInputs.current.set(rule.id, input);
+                else ruleInputs.current.delete(rule.id);
+              }}
+              aria-label={`저장 규칙 ${index + 1}`}
+              value={rule.text}
+              onFocus={() => { activeRuleId.current = rule.id; }}
+              onChange={(event) => editRule(rule.id, event.target.value)}
+              spellCheck="false"
+            />
+            <span>.확장자</span>
+          </div>
+          {rules.length > 1 && <button type="button" className="icon-button" aria-label={`저장 규칙 ${index + 1} 삭제`} onClick={() => removeRule(rule.id)}>×</button>}
+        </div>)}
+        <div className="token-list">{pathRuleTokens(draft.tags).map(({ token, name }) =>
+          <button type="button" key={token} onClick={() => insertToken(name)}>{name}</button>
+        )}</div>
+
+        {message && <p className={message === "저장됨" || message.endsWith("갱신됨") ? "success" : "error"}>{message}</p>}
+        <button className="primary-button full" disabled={saving || !draft.savePath} onClick={save}>{saving ? "저장 중" : project.savePath ? "설정 저장" : "에셋 활성화"}</button>
+      </section>
+      <section className="progress-launch-card"><h2>에셋 작업률</h2><button className="outline-button full" disabled={!project.savePath} onClick={() => setShowProgressModal(true)}>에셋 작업률 확인</button>{showProgressModal && <div className="modal-backdrop progress-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowProgressModal(false)}><section className="modal progress-modal"><div className="modal-heading"><h2>에셋 작업률</h2><button className="modal-close" onClick={() => setShowProgressModal(false)}>×</button></div><div className="progress-modal-content"><Progress project={project} refreshVersion={refreshVersion} /></div></section></div>}</section><section className="progress-launch-card"><h2>외부 변경 추적</h2><button className="outline-button full" disabled={syncingExternal || saving || !project.savePath || draft.savePath !== project.savePath} onClick={() => setShowSyncModal(true)}>{syncingExternal ? "갱신 중" : "외부 변경 추적 갱신"}</button>{draft.savePath !== project.savePath && <p>변경한 에셋 위치를 먼저 저장해 주세요.</p>}</section>
+    </aside>
   </div>{deleteTarget && <DeleteConfirmModal title="에셋 분류 기준 삭제" target={deleteTarget.name || "이름 없는 에셋 분류 기준"} onClose={() => setDeleteTarget(null)} onConfirm={confirmTagDelete} />}
     {rangeMenu && createPortal(
       <div className="asset-range-context-menu" style={{ left: rangeMenu.x, top: rangeMenu.y }} onPointerDown={(event) => event.stopPropagation()}>

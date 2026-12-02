@@ -1,6 +1,6 @@
 const { DatabaseSync } = require("node:sqlite");
 const crypto = require("node:crypto");
-const { assetPathKey } = require("./asset-path-rules.cjs");
+const { assetPathKey, restorePathTemplate } = require("./asset-path-rules.cjs");
 
 function parseLorebookKeywords(value) {
   if (!value) return [];
@@ -31,7 +31,8 @@ class Store {
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         name TEXT NOT NULL,
-        position INTEGER NOT NULL
+        position INTEGER NOT NULL,
+        group_breaks TEXT NOT NULL DEFAULT '[]'
       );
       CREATE TABLE IF NOT EXISTS tag_values (
         id TEXT PRIMARY KEY,
@@ -123,6 +124,8 @@ class Store {
       );
       CREATE INDEX IF NOT EXISTS assets_project_created ON assets(project_id, created_at DESC);
     `);
+    const tagColumns = this.db.prepare("PRAGMA table_info(tags)").all();
+    if (!tagColumns.some((column) => column.name === "group_breaks")) this.db.exec("ALTER TABLE tags ADD COLUMN group_breaks TEXT NOT NULL DEFAULT '[]'");
     const ensureProjectEntryPositions = (table) => {
       const columns = this.db.prepare(`PRAGMA table_info(${table})`).all();
       if (columns.some((column) => column.name === "position")) return;
@@ -199,16 +202,20 @@ class Store {
     if (!project) return null;
     project.externalTracking = Boolean(project.externalTracking);
     try { project.censorshipConfig = JSON.parse(project.censorshipConfig || "{}"); } catch { project.censorshipConfig = {}; }
-    const tags = this.db.prepare("SELECT id, name FROM tags WHERE project_id = ? ORDER BY position").all(id);
+    const tags = this.db.prepare("SELECT id, name, group_breaks AS groupBreaks FROM tags WHERE project_id = ? ORDER BY position").all(id);
     const valueStatement = this.db.prepare("SELECT id, label, value FROM tag_values WHERE tag_id = ? ORDER BY position");
-    project.tags = tags.map((tag) => ({ ...tag, values: valueStatement.all(tag.id).map((item) => {
+    project.tags = tags.map((tag) => ({ ...tag, groupBreaks: JSON.parse(tag.groupBreaks), values: valueStatement.all(tag.id).map((item) => {
       if (item.label) return item;
       const separator = item.value.indexOf("=");
       return separator > 0
         ? { ...item, label: item.value.slice(0, separator).trim(), value: item.value.slice(separator + 1).trim() }
         : { ...item, label: item.value };
     }) }));
-    project.pathTemplate = this.db.prepare("SELECT template FROM path_rules WHERE project_id = ?").get(id)?.template || "";
+    const pathRule = this.db.prepare("SELECT * FROM path_rules WHERE project_id = ?").get(id);
+    project.pathTemplate = pathRule?.template || "";
+    if (pathRule?.bindings && project.pathTemplate.includes("{slot:")) {
+      try { project.pathTemplate = restorePathTemplate(project.pathTemplate, JSON.parse(pathRule.bindings)); } catch {}
+    }
     return project;
   }
 
@@ -219,10 +226,10 @@ class Store {
       this.db.prepare("UPDATE projects SET name = ?, save_path = ?, external_tracking = ?, censorship_config = ?, updated_at = ? WHERE id = ?")
         .run(name, savePath, externalTracking ? 1 : 0, JSON.stringify(censorshipConfig), now, id);
       this.db.prepare("DELETE FROM tags WHERE project_id = ?").run(id);
-      const insertTag = this.db.prepare("INSERT INTO tags (id, project_id, name, position) VALUES (?, ?, ?, ?)");
+      const insertTag = this.db.prepare("INSERT INTO tags (id, project_id, name, position, group_breaks) VALUES (?, ?, ?, ?, ?)");
       const insertValue = this.db.prepare("INSERT INTO tag_values (id, tag_id, label, value, position) VALUES (?, ?, ?, ?, ?)");
       tags.forEach((tag, tagIndex) => {
-        insertTag.run(tag.id, id, tag.name, tagIndex);
+        insertTag.run(tag.id, id, tag.name, tagIndex, JSON.stringify(tag.groupBreaks ?? []));
         tag.values.forEach((item, valueIndex) => insertValue.run(item.id, tag.id, item.label || item.value, item.value, valueIndex));
       });
       this.db.prepare(`

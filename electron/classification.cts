@@ -11,13 +11,13 @@ function resolveDestination(saveRoot, relativePath) {
   return destination;
 }
 
-async function copyClassifiedAsset({ project, sourcePath, selections, overwrite = false }) {
+async function copyClassifiedAsset({ project, sourcePath, selections, ruleId = "", overwrite = false }) {
   const source = path.resolve(sourcePath);
   let sourceStats;
   try { sourceStats = await fs.promises.stat(source); }
   catch (error) { if (error.code === "ENOENT") throw new Error("원본 이미지 파일을 찾을 수 없습니다."); throw error; }
   if (!sourceStats.isFile()) throw new Error("원본 이미지 파일을 찾을 수 없습니다.");
-  const relativePath = renderRelativePath(project, selections, source);
+  const relativePath = renderRelativePath(project, selections, source, ruleId);
   const destination = resolveDestination(originAssetRoot(project), relativePath);
   await fs.promises.mkdir(path.dirname(destination), { recursive: true });
   try { await fs.promises.copyFile(source, destination, overwrite ? 0 : fs.constants.COPYFILE_EXCL); }
