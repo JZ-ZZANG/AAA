@@ -2505,6 +2505,15 @@ input:focus, textarea:focus, select:focus {
 }
 
 .markdown-rendered-preview pre code { padding: 0; background: transparent; }
+.markdown-code-info {
+   display: block;
+   margin-bottom: 8px;
+   color: var(--text-muted);
+   font-size: var(--font-meta);
+   white-space: pre-wrap;
+   overflow-wrap: anywhere;
+}
+
 .markdown-rendered-preview a { color: var(--markdown-heading); }
 .markdown-rendered-preview img {
    display: block;
@@ -2702,6 +2711,26 @@ input:focus, textarea:focus, select:focus {
    align-items: center;
    gap: 6px;
    margin-top: 12px;
+}
+
+.rule-heading > .icon-button,
+.asset-rule-row > .icon-button {
+   flex: 0 0 34px;
+   height: 34px;
+}
+
+.asset-rule-row > .icon-button:disabled {
+   visibility: hidden;
+}
+
+.asset-rule-row > .icon-button {
+   border: 0;
+   color: var(--text-muted);
+   background: transparent;
+}
+
+.asset-rule-row > .icon-button:hover {
+   color: var(--text-danger);
 }
 
 .rule-text-field {
@@ -2947,6 +2976,7 @@ input:focus, textarea:focus, select:focus {
 
 .asset-settings-modal {
    width: min(1120px, 100%);
+   scrollbar-gutter: stable;
 }
 
 .asset-settings-modal .settings-layout > *,

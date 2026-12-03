@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { LayoutGrid, RectangleHorizontal, RectangleVertical, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
 import { DeleteConfirmModal } from "../components/Shell";
 import { AssetSettings } from "../features/classification/AssetSettings";
-import { classificationProjectAreas, combinations } from "../features/classification/layout";
+import { classificationProjectAreas, classificationRulesForSelection, combinations } from "../features/classification/layout";
 import { classificationPathRules } from "../features/classification/path-rule-editor";
 
 function Classification({ project, layout, onLayoutChange, onSaved }) {
@@ -15,9 +15,8 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
     () => classificationProjectAreas(project.tags, pathRules, layout),
     [project.tags, pathRules, layout.sidebarTagIds, layout.topbarTagIds]
   );
-  const activeRules = useMemo(() => pathRules.filter((rule) => rule.tags.every((tag) =>
-    !rule.groupTagIds.includes(tag.id) || cardTagIds.includes(tag.id) || tag.values.some((value) => value.id === selections[tag.id])
-  )), [pathRules, cardTagIds, selections]);
+  const activeRules = useMemo(() => classificationRulesForSelection(pathRules, ruleTags, cardTagIds, selections),
+    [pathRules, ruleTags, cardTagIds, selections]);
   const visibleTagIds = new Set([
     ...pathRules.flatMap((rule) => rule.groupTagIds),
     ...activeRules.flatMap((rule) => rule.tags.map((tag) => tag.id))
@@ -33,13 +32,17 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
-  const cards = useMemo(() => activeRules.flatMap((rule) =>
-    combinations(rule.tags.filter((tag) => cardTagIds.includes(tag.id))).map((card) => ({ ...card, ruleId: rule.id }))
-  ), [activeRules, cardTagIds]);
+  const cards = useMemo(() => activeRules.flatMap((rule) => {
+    const cardTags = rule.tags.filter((tag) => cardTagIds.includes(tag.id));
+    const filterSelections = Object.fromEntries(rule.tags
+      .filter((tag) => !cardTagIds.includes(tag.id))
+      .map((tag) => [tag.id, selections[tag.id]]));
+    return combinations(cardTags).map((card) => ({
+      ...card, ruleId: rule.id, selections: { ...filterSelections, ...card.selections }
+    }));
+  }), [activeRules, cardTagIds, selections]);
   const sidebarOptions = combinations(sidebarTags);
-  const cardSelections = useMemo(() => cards.map((card) => ({
-    ruleId: card.ruleId, selections: { ...selections, ...card.selections }
-  })), [cards, selections]);
+  const cardSelections = useMemo(() => cards.map(({ ruleId, selections }) => ({ ruleId, selections })), [cards]);
   const boardReady = Boolean(project.savePath && project.tags.length && pathRules.length);
   const refreshInventory = () => setInventoryVersion((current) => current + 1);
   const ratioLabels = { square: "정사각형", portrait: "세로", landscape: "가로" };
@@ -78,8 +81,7 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
   async function classifyFile(file, card, cardKey, overwrite = false) {
     setSavingCard(cardKey);
     try {
-      const selectedValues = { ...selections, ...card.selections };
-      const result = await window.aaa.assets.classify({ projectId: project.id, sourcePath: window.aaa.getPathForFile(file), selections: selectedValues, ruleId: card.ruleId, overwrite });
+      const result = await window.aaa.assets.classify({ projectId: project.id, sourcePath: window.aaa.getPathForFile(file), selections: card.selections, ruleId: card.ruleId, overwrite });
       if (result.collision) {
         if (confirm(`${result.relativePath} 파일이 이미 있습니다. 교체할까요?`)) await classifyFile(file, card, cardKey, true);
         return;

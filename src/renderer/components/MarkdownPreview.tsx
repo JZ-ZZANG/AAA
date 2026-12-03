@@ -1,6 +1,28 @@
 import { useEffect, useState, type ElementType } from "react";
 import { ImageOff, X } from "lucide-react";
 
+const codeFencePattern = /^\s*(`{3,}|~{3,})(.*)$/;
+const previewCommentPattern = /^\s*\[(?:\/\/)?\]:\s*#\s*\(.*\)\s*$/;
+
+function closesCodeFence(line, marker) {
+  const fence = codeFencePattern.exec(line);
+  return fence && fence[1].startsWith(marker) && !fence[2].trim();
+}
+
+function getPreviewLines(content) {
+  let marker = "";
+  return content.replace(/\r\n?/g, "\n").split("\n").filter((line) => {
+    if (marker) {
+      if (closesCodeFence(line, marker)) marker = "";
+      return true;
+    }
+
+    const fence = codeFencePattern.exec(line);
+    if (fence) marker = fence[1];
+    return !previewCommentPattern.test(line);
+  });
+}
+
 function splitTableRow(line) {
   const source = line.trim().replace(/^\|/, "").replace(/\|$/, "");
   const cells = [];
@@ -74,7 +96,7 @@ function isTableDivider(line) {
 
 function startsBlock(lines, index) {
   const line = lines[index] || "";
-  return /^\s*(```|~~~)/.test(line)
+  return codeFencePattern.test(line)
     || /^\s{0,3}#{1,6}\s+/.test(line)
     || /^\s*>/.test(line)
     || /^\s*(?:[-*+]\s+|\d+\.\s+)/.test(line)
@@ -83,7 +105,7 @@ function startsBlock(lines, index) {
 }
 
 function MarkdownPreview({ content, basePath = "" }) {
-  const lines = content.replaceAll("\r\n", "\n").split("\n");
+  const lines = getPreviewLines(content);
   const blocks = [];
   let index = 0;
 
@@ -91,14 +113,19 @@ function MarkdownPreview({ content, basePath = "" }) {
     const line = lines[index];
     if (!line.trim()) { index += 1; continue; }
 
-    const fence = /^\s*(```|~~~)\s*([^\s]*)/.exec(line);
+    const fence = codeFencePattern.exec(line);
     if (fence) {
       const code = [];
       const marker = fence[1];
+      const info = fence[2].trim();
+      const language = info.split(/\s+/, 1)[0];
       index += 1;
-      while (index < lines.length && !new RegExp(`^\\s*${marker}`).test(lines[index])) code.push(lines[index++]);
+      while (index < lines.length && !closesCodeFence(lines[index], marker)) code.push(lines[index++]);
       if (index < lines.length) index += 1;
-      blocks.push(<pre key={`code-${index}`}><code data-language={fence[2] || undefined}>{code.join("\n")}</code></pre>);
+      blocks.push(<pre key={`code-${index}`}>
+        {info && <span className="markdown-code-info">{info}</span>}
+        <code data-language={language || undefined}>{code.join("\n")}</code>
+      </pre>);
       continue;
     }
 
@@ -114,7 +141,7 @@ function MarkdownPreview({ content, basePath = "" }) {
       const headers = splitTableRow(line);
       const rows = [];
       index += 2;
-      while (index < lines.length && lines[index].includes("|") && lines[index].trim()) rows.push(splitTableRow(lines[index++]));
+      while (index < lines.length && lines[index].includes("|") && !codeFencePattern.test(lines[index])) rows.push(splitTableRow(lines[index++]));
       blocks.push(<div className="markdown-preview-table-wrap" key={`table-${index}`}><table><thead><tr>{headers.map((cell, cellIndex) => <th key={cellIndex}>{renderInline(cell, `th-${index}-${cellIndex}`, basePath)}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{headers.map((_, cellIndex) => <td key={cellIndex}>{renderInline(row[cellIndex] || "", `td-${index}-${rowIndex}-${cellIndex}`, basePath)}</td>)}</tr>)}</tbody></table></div>);
       continue;
     }

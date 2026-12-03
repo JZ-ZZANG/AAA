@@ -1,6 +1,7 @@
 type Tag = { id: string; values: { id: string; label?: string; value: string }[] };
 type TagCombination = { selections: Record<string, string>; labels: string[] };
 type SavedTagAreas = { sidebarTagIds?: string[]; topbarTagIds?: string[] };
+type ClassificationPathRule = { tags: Tag[]; groupTagIds: string[] };
 
 export function combinations(tags: Tag[]): TagCombination[] {
   return tags.reduce<TagCombination[]>(
@@ -37,4 +38,26 @@ export function classificationProjectAreas<T extends Tag & { name: string }>(
     topbarTagIds: layout.topbarTagIds ?? defaults.topbarTagIds
   });
   return { ruleTags, ...areas };
+}
+
+export function classificationRulesForSelection<T extends ClassificationPathRule>(
+  rules: T[], tags: Tag[], cardTagIds: string[], selections: Record<string, string>
+) {
+  const groupedFilters = new Set(rules.flatMap((rule) => rule.groupTagIds).filter((id) => !cardTagIds.includes(id)));
+  const availableValues = new Map<string, Set<string>>();
+
+  for (const tag of tags) {
+    if (!groupedFilters.has(tag.id)) continue;
+    const covered = new Set(rules.flatMap((rule) => rule.tags.find((item) => item.id === tag.id)?.values.map((value) => value.id) ?? []));
+    const available = tag.values.filter((value) => !covered.has(value.id));
+    if (available.length) availableValues.set(tag.id, new Set(available.map((value) => value.id)));
+  }
+
+  return rules.filter((rule) => {
+    const matchesGroups = rule.tags.every((tag) => !rule.groupTagIds.includes(tag.id) || !groupedFilters.has(tag.id)
+      || tag.values.some((value) => value.id === selections[tag.id]));
+    if (!matchesGroups) return false;
+    if (rule.groupTagIds.length || rule.tags.some((tag) => groupedFilters.has(tag.id))) return true;
+    return [...availableValues].every(([id, values]) => values.has(selections[id]));
+  });
 }

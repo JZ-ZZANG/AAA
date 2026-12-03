@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { Plus, X } from "lucide-react";
 import { DeleteConfirmModal } from "../../components/Shell";
 import { EXTENSIONS, ORIGINAL_EXTENSION, TRACKED_EXTENSIONS } from "../../shared/image-formats";
 import { withProjectCensorshipDefaults } from "../censorship/settings";
@@ -15,6 +16,10 @@ type RangeMenu = NonNullable<ReturnType<typeof findNumberRange>> & {
   x: number;
   y: number;
 };
+
+type DeleteTarget =
+  | { kind: "tag"; id: string; name: string; groupBreaks?: number[] }
+  | { kind: "rule"; id: string; name: string };
 
 function makeId() {
   return crypto.randomUUID();
@@ -76,7 +81,7 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   const ruleInputs = useRef(new Map<string, HTMLInputElement>());
   const activeRuleId = useRef("");
   const [message, setMessage] = useState("");
-  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [rangeMenu, setRangeMenu] = useState<RangeMenu | null>(null);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [syncingExternal, setSyncingExternal] = useState(false);
@@ -112,11 +117,6 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     setRules((current) => [...current, { id, text: "" }]);
     activeRuleId.current = id;
     requestAnimationFrame(() => ruleInputs.current.get(id)?.focus());
-  }
-
-  function removeRule(id: string) {
-    setRules((current) => current.filter((rule) => rule.id !== id));
-    setMessage("");
   }
 
   function insertToken(name: string) {
@@ -246,13 +246,18 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     finally { setSaving(false); }
   }
 
-  function confirmTagDelete() {
+  function confirmDelete() {
     if (!deleteTarget) return;
-    const removed = new Set(pathRuleTokens([deleteTarget]).map(({ name }) => name));
-    setRules((current) => current.map((rule) => ({
-      ...rule, text: rule.text.replace(/\{([^{}]+)\}/g, (token, name) => removed.has(name) ? "" : token)
-    })));
-    setDraft({ ...draft, tags: draft.tags.filter((tag) => tag.id !== deleteTarget.id) });
+    if (deleteTarget.kind === "rule") {
+      setRules((current) => current.length > 1 ? current.filter((rule) => rule.id !== deleteTarget.id) : current);
+      setMessage("");
+    } else {
+      const removed = new Set(pathRuleTokens([deleteTarget]).map(({ name }) => name));
+      setRules((current) => current.map((rule) => ({
+        ...rule, text: rule.text.replace(/\{([^{}]+)\}/g, (token, name) => removed.has(name) ? "" : token)
+      })));
+      setDraft({ ...draft, tags: draft.tags.filter((tag) => tag.id !== deleteTarget.id) });
+    }
     setDeleteTarget(null);
   }
 
@@ -277,14 +282,16 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
           onChange={(text) => updateValues(tag, text)}
           onContextMenu={(event) => showRangeMenu(event, tag)}
         />
-        <button className="remove-button" aria-label={`${tag.name || "에셋 분류 기준"} 삭제`} onClick={() => setDeleteTarget(tag)}>×</button></article>)}</div></section>
+        <button className="remove-button" aria-label={`${tag.name || "에셋 분류 기준"} 삭제`} onClick={() => setDeleteTarget({ ...tag, kind: "tag" })}>×</button></article>)}</div></section>
       <section className="classification-settings"><div className="settings-heading"><h2>표시 영역</h2></div><p>저장 규칙에 포함된 각 기준을 표시할 영역을 선택하세요.</p><div className="classification-area-options">{ruleTags.map((tag) => { const area = sidebarTagIds.includes(tag.id) ? "sidebar" : topbarTagIds.includes(tag.id) ? "topbar" : "card"; return <article className="classification-area-row" key={tag.id}><span className="classification-area-meta"><strong>{tag.name}</strong><small>{tag.values.length}개 값</small></span><div className="classification-area-choices" role="radiogroup" aria-label={`${tag.name} 표시 영역`}>{[["sidebar", "사이드바"], ["topbar", "상단바"], ["card", "카드"]].map(([value, label]) => <button type="button" role="radio" aria-checked={area === value} className={area === value ? "active" : ""} key={value} onClick={() => setTagArea(tag.id, value)}>{label}</button>)}</div></article>; })}</div><div className="classification-view-summary"><span>현재 배치</span><strong>사이드바 {sidebarTags.length} · 상단바 {topbarTags.length} · 카드 {cardTags.length}</strong>{pathRules.length === 1 && <small>카드 {cardCount.toLocaleString()}개</small>}</div></section>
     </div>
     <aside className="settings-side-column">
       <section className="rule-card">
         <div className="rule-heading">
           <h2>에셋 저장 규칙</h2>
-          <button type="button" className="outline-button" onClick={addRule}>＋ 규칙 추가</button>
+          <button type="button" className="icon-button outline-button" aria-label="규칙 추가" title="규칙 추가" onClick={addRule}>
+            <Plus size={18} />
+          </button>
         </div>
         {rules.map((rule, index) => <div className="asset-rule-row" key={rule.id}>
           <div className="rule-text-field">
@@ -301,7 +308,15 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
             />
             <span>.확장자</span>
           </div>
-          {rules.length > 1 && <button type="button" className="icon-button" aria-label={`저장 규칙 ${index + 1} 삭제`} onClick={() => removeRule(rule.id)}>×</button>}
+          <button
+            type="button"
+            className="icon-button"
+            disabled={rules.length === 1}
+            aria-label={`저장 규칙 ${index + 1} 삭제`}
+            onClick={() => setDeleteTarget({ kind: "rule", id: rule.id, name: rule.text.trim() || `저장 규칙 ${index + 1}` })}
+          >
+            <X size={16} />
+          </button>
         </div>)}
         <div className="token-list">{pathRuleTokens(draft.tags).map(({ token, name }) =>
           <button type="button" key={token} onClick={() => insertToken(name)}>{name}</button>
@@ -312,7 +327,12 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
       </section>
       <section className="progress-launch-card"><h2>에셋 작업률</h2><button className="outline-button full" disabled={!project.savePath} onClick={() => setShowProgressModal(true)}>에셋 작업률 확인</button>{showProgressModal && <div className="modal-backdrop progress-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowProgressModal(false)}><section className="modal progress-modal"><div className="modal-heading"><h2>에셋 작업률</h2><button className="modal-close" onClick={() => setShowProgressModal(false)}>×</button></div><div className="progress-modal-content"><Progress project={project} refreshVersion={refreshVersion} /></div></section></div>}</section><section className="progress-launch-card"><h2>외부 변경 추적</h2><button className="outline-button full" disabled={syncingExternal || saving || !project.savePath || draft.savePath !== project.savePath} onClick={() => setShowSyncModal(true)}>{syncingExternal ? "갱신 중" : "외부 변경 추적 갱신"}</button>{draft.savePath !== project.savePath && <p>변경한 에셋 위치를 먼저 저장해 주세요.</p>}</section>
     </aside>
-  </div>{deleteTarget && <DeleteConfirmModal title="에셋 분류 기준 삭제" target={deleteTarget.name || "이름 없는 에셋 분류 기준"} onClose={() => setDeleteTarget(null)} onConfirm={confirmTagDelete} />}
+  </div>{deleteTarget && <DeleteConfirmModal
+      title={deleteTarget.kind === "rule" ? "에셋 저장 규칙 삭제" : "에셋 분류 기준 삭제"}
+      target={deleteTarget.name || "이름 없는 에셋 분류 기준"}
+      onClose={() => setDeleteTarget(null)}
+      onConfirm={confirmDelete}
+    />}
     {rangeMenu && createPortal(
       <div className="asset-range-context-menu" style={{ left: rangeMenu.x, top: rangeMenu.y }} onPointerDown={(event) => event.stopPropagation()}>
         <button
