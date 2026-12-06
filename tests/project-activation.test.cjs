@@ -4,48 +4,48 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-const crypto = require("node:crypto");
+const { createRequire } = require("node:module");
 const { Store } = require("../electron-dist/store.cjs");
-const { projectRoot, originAssetRoot, cleanedAssetRoot } = require("../electron/project-paths.cts");
-const { classificationCards, findPathRuleCollision, projectPathMatcher, projectPathRules, restorePathTemplate } = require("../electron-dist/asset-path-rules.cjs");
-const { calculateAssetProgress } = require("../electron-dist/asset-progress.cjs");
-const { copyClassifiedAsset } = require("../electron-dist/classification.cjs");
-const { createZip, readArchive, safeArchiveName } = require("../electron-dist/project-archive.cjs");
+const { projectRoot, originAssetRoot, cleanedAssetRoot } = require("../electron-dist/project-paths.cjs");
+const { projectPathMatcher } = require("../electron-dist/asset-path-rules.cjs");
+
+const mainPath = path.resolve(__dirname, "../electron-dist/main.cjs");
+const preloadPath = path.resolve(__dirname, "../electron-dist/preload.cjs");
+const requireMain = createRequire(mainPath);
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaa-project-activation-"));
+  const parent = path.resolve(os.tmpdir());
+  const root = fs.mkdtempSync(path.join(parent, "aaa-project-activation-"));
   const store = new Store(path.join(root, "test.sqlite"));
-  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  const handlers = new Map();
-  const source = fs.readFileSync(path.join(__dirname, "../electron/main.cts"), "utf8");
-  const context = vm.createContext({
-    fs, path, store, crypto, Buffer, originAssetRoot, cleanedAssetRoot,
-    classificationCards, findPathRuleCollision, projectPathMatcher, projectPathRules, restorePathTemplate, calculateAssetProgress,
-    copyClassifiedAsset, createZip, readArchive, safeArchiveName,
-    PROJECT_EXTENSIONS: new Set([".png", ".jpg", "original"]),
-    IMAGE_EXTENSIONS: new Set([".png", ".jpg"]),
-    app: { getPath: () => root },
-    ipcMain: { handle: (name, handler) => handlers.set(name, handler) }
+  t.after(() => {
+    store.close();
+    assert.equal(path.dirname(root), parent);
+    fs.rmSync(root, { recursive: true, force: true });
   });
-  for (const [startText, endText] of [
-    ["function requiredText(", "function stickerRoot("],
-    ["function projectFolderName(", "async function ensureCensorshipCopy("],
-    ["function validateProjectConfig(", "const GLOBAL_BACKUP_FORMAT"],
-    ['  ipcMain.handle("projects:create"', '  ipcMain.handle("path-rules:preview"'],
-    ['  ipcMain.handle("works:get"', '  ipcMain.handle("works:list-images"'],
-    ['  ipcMain.handle("works:add-image"', '  ipcMain.handle("works:delete-image"'],
-    ['  ipcMain.handle("assets:classification-cards"', '  ipcMain.handle("assets:ai-logs"'],
-    ['  ipcMain.handle("assets:classify"', '  ipcMain.on("window:minimize"']
-  ]) {
-    const start = source.indexOf(startText);
-    const end = source.indexOf(endText, start);
-    assert.ok(start >= 0 && end > start);
-    vm.runInContext(source.slice(start, end), context);
-  }
+  const handlers = new Map();
+  const electron = {
+    app: {
+      getPath: () => root,
+      getVersion: () => "0.0.0",
+      setPath() {},
+      requestSingleInstanceLock: () => true,
+      on() {},
+      // Keep window startup pending while the fixture registers IPC with its own store.
+      whenReady: () => new Promise(() => {})
+    },
+    protocol: { registerSchemesAsPrivileged() {} },
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler), on() {} }
+  };
+  const source = fs.readFileSync(mainPath, "utf8");
+  const archive = vm.runInNewContext(`${source}\nstore = testStore;\nregisterIpc();\n({ buildProjectArchive, restoreProjectArchive });`, {
+    exports: {}, Buffer, process, testStore: store,
+    require: (name) => name === "electron" ? electron : name === "electron-updater" ? {} : requireMain(name)
+  }, { filename: mainPath });
   const call = (name, ...args) => handlers.get(name)({}, ...args);
   let api;
-  const preload = fs.readFileSync(path.join(__dirname, "../electron/preload.cts"), "utf8");
+  const preload = fs.readFileSync(preloadPath, "utf8");
   vm.runInNewContext(preload, {
+    exports: {},
     require: (module) => {
       assert.equal(module, "electron");
       return {
@@ -53,8 +53,7 @@ function fixture(t) {
         ipcRenderer: { invoke: async (name, ...args) => call(name, ...args) }
       };
     }
-  });
-  const archive = vm.runInContext("({ buildProjectArchive, restoreProjectArchive })", context);
+  }, { filename: preloadPath });
   return { root, store, call, api, archive };
 }
 
