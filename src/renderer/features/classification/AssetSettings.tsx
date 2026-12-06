@@ -28,6 +28,19 @@ type DeleteTarget =
   | { kind: "tag"; id: string; name: string; groupBreaks?: number[] }
   | { kind: "rule"; id: string; name: string };
 
+type RenamePreview = { count: number; originals: number; cleaned: number; unmatched: number; missing: number; rootChanged: boolean; key: string };
+
+const renameProgressLabels = {
+  planning: "에셋 저장 경로 확인 중",
+  checking: "에셋별 이동 경로 확인 중",
+  staging: "1단계 · 파일을 임시 이름으로 이동 중",
+  placing: "2단계 · 파일에 새 이름 적용 중",
+  recoveringFinalPaths: "새 파일 이름 되돌리는 중",
+  recovering: "원래 파일 이름 복구 중"
+};
+
+type RenameProgress = { requestId: string; phase: keyof typeof renameProgressLabels; completed: number; total: number };
+
 function makeId() {
   return crypto.randomUUID();
 }
@@ -87,7 +100,7 @@ function TagValuesInput({ value, onChange, onContextMenu }: {
   </div>;
 }
 
-function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChanged }) {
+function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChanged, onBusyChange }) {
   const [draft, setDraft] = useState(() => withProjectCensorshipDefaults(project));
   const [rules, setRules] = useState(() => editableRules(project));
   const ruleInputs = useRef(new Map<string, HTMLInputElement>());
@@ -103,6 +116,9 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   const [trackedExtension, setTrackedExtension] = useState(".png");
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [savePrompt, setSavePrompt] = useState<{ input: typeof draft; preview: RenamePreview } | null>(null);
+  const [renameProgress, setRenameProgress] = useState<RenameProgress | null>(null);
+  const saveProgressDialog = useRef<HTMLElement>(null);
   const [draftLayout, setDraftLayout] = useState(layout);
   const selectedFill = rangeFillDialog && (skipAssigned ? rangeFillDialog.skip : rangeFillDialog.overwrite);
   const fillError = selectedFill ? rangeFillError(selectedFill) : "";
@@ -114,6 +130,10 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   const cardTags = ruleTags.filter((tag) => cardTagIds.includes(tag.id));
   const cardCount = (pathRules[0]?.tags ?? []).filter((tag) => cardTagIds.includes(tag.id))
     .reduce((count, tag) => count * tag.values.length, 1);
+
+  useEffect(() => {
+    if (saving && !savePrompt) saveProgressDialog.current?.focus();
+  }, [saving, savePrompt]);
 
   function setTagArea(tagId, area) {
     const nextSidebarTagIds = sidebarTagIds.filter((id) => id !== tagId);
@@ -283,18 +303,60 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     };
   }
 
-  async function save() {
-    setMessage(""); setSaving(true);
+  function finishSaving() {
+    setSaving(false);
+    onBusyChange(false);
+  }
+
+  async function persist(input: typeof draft, preview: RenamePreview, renameFiles = false) {
+    setSavePrompt(null);
+    const requestId = renameFiles ? makeId() : "";
+    let unsubscribe;
     try {
-      if (!draft.savePath.trim()) throw new Error("에셋 위치를 지정해 주세요.");
-      const saved = withProjectCensorshipDefaults(await window.aaa.projects.save(cleanDraft()));
+      if (renameFiles) {
+        setRenameProgress({ requestId, phase: "planning", completed: 0, total: 0 });
+        unsubscribe = window.aaa.projects.onAssetRenameProgress((progress: RenameProgress) => {
+          if (progress.requestId === requestId) setRenameProgress(progress);
+        });
+      }
+      const rename = renameFiles ? { requestId, key: preview.key } : undefined;
+      const saved = withProjectCensorshipDefaults(await window.aaa.projects.save(input, rename));
       setDraft(saved);
       setRules(editableRules(saved));
-      setMessage("저장됨");
+      setMessage(renameFiles ? `원본 ${preview.originals.toLocaleString()}개, 검열본 ${preview.cleaned.toLocaleString()}개의 파일 이름을 변경하고 저장했습니다.` : "저장됨");
       onLayoutChange(draftLayout);
       onSaved(saved);
     } catch (reason) { setMessage(reason.message); }
-    finally { setSaving(false); }
+    finally {
+      unsubscribe?.();
+      setRenameProgress(null);
+      finishSaving();
+      if (renameFiles) {
+        onAssetsChanged();
+        setRefreshVersion((current) => current + 1);
+      }
+    }
+  }
+
+  async function save() {
+    setMessage("");
+    setSaving(true);
+    onBusyChange(true);
+    try {
+      if (!draft.savePath.trim()) throw new Error("에셋 위치를 지정해 주세요.");
+      const input = cleanDraft();
+      const preview: RenamePreview = await window.aaa.projects.previewAssetRenames(input);
+      if (preview.count || preview.unmatched || preview.missing || preview.rootChanged) setSavePrompt({ input, preview });
+      else await persist(input, preview);
+    } catch (reason) {
+      setMessage(reason.message);
+      finishSaving();
+    }
+  }
+
+  function cancelSave() {
+    setSavePrompt(null);
+    finishSaving();
   }
 
   function confirmDelete() {
@@ -373,12 +435,44 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
           <button type="button" key={token} onClick={() => insertToken(name)}>{name}</button>
         )}</div>
 
-        {message && <p className={message === "저장됨" || message.endsWith("갱신됨") ? "success" : "error"}>{message}</p>}
+        {message && <p className={message === "저장됨" || message.endsWith("갱신됨") || message.endsWith("변경하고 저장했습니다.") ? "success" : "error"}>{message}</p>}
         <button className="primary-button full" disabled={saving || !draft.savePath} onClick={save}>{saving ? "저장 중" : project.savePath ? "설정 저장" : "에셋 활성화"}</button>
       </section>
       <section className="progress-launch-card"><h2>에셋 작업률</h2><button className="outline-button full" disabled={!project.savePath} onClick={() => setShowProgressModal(true)}>에셋 작업률 확인</button>{showProgressModal && <div className="modal-backdrop progress-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowProgressModal(false)}><section className="modal progress-modal"><div className="modal-heading"><h2>에셋 작업률</h2><button className="modal-close" onClick={() => setShowProgressModal(false)}>×</button></div><div className="progress-modal-content"><Progress project={project} refreshVersion={refreshVersion} /></div></section></div>}</section><section className="progress-launch-card"><h2>외부 변경 추적</h2><button className="outline-button full" disabled={syncingExternal || saving || !project.savePath || draft.savePath !== project.savePath} onClick={() => setShowSyncModal(true)}>{syncingExternal ? "갱신 중" : "외부 변경 추적 갱신"}</button>{draft.savePath !== project.savePath && <p>변경한 에셋 위치를 먼저 저장해 주세요.</p>}</section>
     </aside>
-  </div>{deleteTarget && <DeleteConfirmModal
+  </div>
+    {savePrompt && createPortal(<div className="modal-backdrop">
+      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="asset-rename-confirm-title" onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          cancelSave();
+        }
+      }}>
+        <div className="modal-heading"><h2 id="asset-rename-confirm-title">{savePrompt.preview.count ? "에셋 파일 이름도 변경할까요?" : "에셋 설정 저장"}</h2></div>
+        {savePrompt.preview.count > 0 && <p>프로젝트 전체에서 이름을 변경할 파일은 원본 {savePrompt.preview.originals.toLocaleString()}개, 검열본 {savePrompt.preview.cleaned.toLocaleString()}개입니다.</p>}
+        {savePrompt.preview.unmatched > 0 && <p>새 규칙에 연결할 수 없는 에셋 {savePrompt.preview.unmatched.toLocaleString()}개는 기존 경로에 남습니다.</p>}
+        {savePrompt.preview.missing > 0 && <p>등록된 파일을 찾을 수 없는 에셋 {savePrompt.preview.missing.toLocaleString()}개는 변경 대상에서 제외됩니다.</p>}
+        {savePrompt.preview.rootChanged && <p>에셋 위치가 바뀌므로 기존 파일은 현재 폴더에 남습니다.</p>}
+        <div className="modal-actions">
+          <button type="button" className="text-button" autoFocus onClick={cancelSave}>취소</button>
+          <button type="button" className={savePrompt.preview.count ? "outline-button" : "primary-button"} onClick={() => persist(savePrompt.input, savePrompt.preview)}>설정만 저장</button>
+          {savePrompt.preview.count > 0 && <button type="button" className="primary-button" onClick={() => persist(savePrompt.input, savePrompt.preview, true)}>파일 이름 변경 후 저장</button>}
+        </div>
+      </section>
+    </div>, document.body)}
+    {saving && !savePrompt && createPortal(<div className="modal-backdrop">
+      <section className="modal" ref={saveProgressDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="asset-rename-progress-title">
+        <div className="modal-heading"><h2 id="asset-rename-progress-title">{renameProgress ? "에셋 파일 이름 변경" : "에셋 설정 저장"}</h2></div>
+        <p role="status">{renameProgress ? renameProgressLabels[renameProgress.phase] : "에셋 설정과 파일 경로 확인 중"}</p>
+        {renameProgress?.total > 0 && <>
+          <div className="progress-track" role="progressbar" aria-label={renameProgressLabels[renameProgress.phase]} aria-valuemin={0} aria-valuemax={renameProgress.total} aria-valuenow={renameProgress.completed}>
+            <div className="progress-fill" style={{ width: `${renameProgress.completed / renameProgress.total * 100}%` }} />
+          </div>
+          <p>{renameProgress.phase === "checking" ? "에셋" : "파일"} {renameProgress.completed.toLocaleString()} / {renameProgress.total.toLocaleString()}개</p>
+        </>}
+      </section>
+    </div>, document.body)}
+    {deleteTarget && <DeleteConfirmModal
       title={deleteTarget.kind === "rule" ? "에셋 저장 규칙 삭제" : "에셋 분류 기준 삭제"}
       target={deleteTarget.name || "이름 없는 에셋 분류 기준"}
       onClose={() => setDeleteTarget(null)}

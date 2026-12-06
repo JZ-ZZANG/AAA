@@ -80,7 +80,10 @@ function renderRelativePath(project, selections, sourcePath, ruleId = "") {
   if (!rule || !ruleMatchesSelections(rule, selections)) throw new Error("선택한 분류 값에 맞는 저장 규칙이 없습니다.");
   const { template, tags } = rule;
 
-  const relativePath = renderPathRule(template, tags, selections, extension.slice(1));
+  return validateRelativeAssetPath(renderPathRule(template, tags, selections, extension.slice(1)));
+}
+
+function validateRelativeAssetPath(relativePath) {
   if (/\{(?:tag|group):[^}]+\}/.test(relativePath)) throw new Error("저장 규칙의 분류 기준을 확인해 주세요.");
   if (relativePath.startsWith("/") || /^[a-zA-Z]:/.test(relativePath)) throw new Error("상대 경로만 사용할 수 있습니다.");
   const parts = relativePath.split("/");
@@ -91,13 +94,13 @@ function renderRelativePath(project, selections, sourcePath, ruleId = "") {
   return parts.join(path.sep);
 }
 
-function findPathRuleCollision(tags, rules) {
+function* pathRuleCollisionSteps(tags, rules) {
   const pathRules = typeof rules === "string" ? [{ id: "", name: "기본", template: rules }] : rules;
   const seen = new Map();
   for (const rule of pathRules) {
     const referenced = referencedTags(rule.tags ?? tags, rule.template);
     const values = new Map();
-    const visit = (index, labels) => {
+    function* visit(index, labels) {
       if (index === referenced.length) {
         const finalPath = renderTagValues(rule.template, values, "png").replace(/\/+/g, "/");
         const key = finalPath.toLowerCase();
@@ -107,20 +110,39 @@ function findPathRuleCollision(tags, rules) {
           return previous.rule.id === rule.id ? collision : { ...collision, firstRule: previous.rule.name, secondRule: rule.name };
         }
         seen.set(key, { rule, labels });
+        yield;
         return null;
       }
       const tag = referenced[index];
       for (const option of tag.values) {
         values.set(tag.id, option.value);
-        const collision = visit(index + 1, [...labels, `${tag.name}=${option.label}`]);
+        const collision = yield* visit(index + 1, [...labels, `${tag.name}=${option.label}`]);
         if (collision) return collision;
       }
       return null;
-    };
-    const collision = visit(0, []);
+    }
+    const collision = yield* visit(0, []);
     if (collision) return collision;
   }
   return null;
+}
+
+function findPathRuleCollision(tags, rules) {
+  const steps = pathRuleCollisionSteps(tags, rules);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+async function findPathRuleCollisionAsync(tags, rules) {
+  const steps = pathRuleCollisionSteps(tags, rules);
+  let count = 0;
+  let step = steps.next();
+  while (!step.done) {
+    if (++count % 1024 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    step = steps.next();
+  }
+  return step.value;
 }
 
 function withoutExtension(relativePath) {
@@ -148,12 +170,12 @@ function escapeRegularExpression(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function pathRuleMatcher(tags, pathTemplate, requireImageExtension) {
+function pathRuleValueReader(tags, pathTemplate, requireImageExtension) {
   const template = requireImageExtension ? pathTemplate : pathTemplate.replaceAll(".{extension}", "").replaceAll("{extension}", "");
   let pattern = escapeRegularExpression(template.replaceAll("\\", "/"));
   let groupIndex = 0;
   for (const tag of referencedTags(tags, template)) {
-    if (!tag.values.length) return () => false;
+    if (!tag.values.length) return () => null;
     const values = tag.values.map((item) => escapeRegularExpression(item.value.replaceAll("\\", "/")));
     const group = `tag${groupIndex++}`;
     let first = true;
@@ -163,15 +185,15 @@ function pathRuleMatcher(tags, pathTemplate, requireImageExtension) {
       return `(?<${group}>${values.join("|")})`;
     });
   }
-  if (/\\\{tag:/.test(pattern)) return () => false;
+  if (/\\\{tag:/.test(pattern)) return () => null;
   if (requireImageExtension) pattern = pattern.replaceAll(escapeRegularExpression("{extension}"), `(?:${[...IMAGE_EXTENSIONS].map((extension) => extension.slice(1)).join("|")})`);
   const expression = new RegExp(`^${pattern}$`, "i");
-  return (relativePath) => expression.test((requireImageExtension ? relativePath : withoutExtension(relativePath)).replaceAll("\\", "/"));
+  return (relativePath) => expression.exec((requireImageExtension ? relativePath : withoutExtension(relativePath)).replaceAll("\\", "/"));
 }
 
 function projectPathMatcher(project, { requireImageExtension = false } = {}) {
   if (!project?.tags?.length) return () => false;
-  const matchers = projectPathRules(project).map((rule) => pathRuleMatcher(rule.tags, rule.template, requireImageExtension));
+  const matchers = projectPathRules(project).map((rule) => pathRuleValueReader(rule.tags, rule.template, requireImageExtension));
   return (relativePath) => matchers.some((match) => match(relativePath));
 }
 
@@ -197,5 +219,6 @@ function classificationCards(project, assets, selections) {
 
 module.exports = {
   IMAGE_EXTENSIONS, PROJECT_EXTENSIONS, renderRelativePath, findPathRuleCollision, projectPathMatcher,
-  classificationCards, assetPathKey, projectPathRules, referencedTags, renderPathRule, restorePathTemplate, censorshipOutputExtension, censoredOutputPath
+  classificationCards, assetPathKey, projectPathRules, referencedTags, renderPathRule, restorePathTemplate, censorshipOutputExtension, censoredOutputPath,
+  findPathRuleCollisionAsync, pathRuleValueReader, renderTagValues, validateRelativeAssetPath
 };

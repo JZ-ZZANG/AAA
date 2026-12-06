@@ -4,8 +4,9 @@ const fs = require("node:fs");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { Store } = require("./store.cjs");
 const { copyClassifiedAsset, renderRelativePath, IMAGE_EXTENSIONS, PROJECT_EXTENSIONS } = require("./classification.cjs");
-const { classificationCards, findPathRuleCollision, projectPathMatcher, projectPathRules, restorePathTemplate, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
+const { classificationCards, findPathRuleCollision, findPathRuleCollisionAsync, projectPathMatcher, projectPathRules, restorePathTemplate, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
 const { calculateAssetProgress } = require("./asset-progress.cjs");
+const { inspectAssetRenamePlan, applyAssetRenames, recoverAssetRenames } = require("./asset-renames.cjs");
 const { scanProjectInventory, refreshTrackedFiles } = require("./external-sync.cjs");
 const { createAnimation, saveGeneratedAnimation } = require("./gif.cjs");
 const { inspectAiModel, runAiCensorship } = require("./ai-censorship.cjs");
@@ -23,6 +24,14 @@ try { ({ autoUpdater: electronAutoUpdater } = require("electron-updater")); } ca
 
 // 표시 이름이나 패키징 설정이 바뀌어도 사용자 데이터 위치를 유지한다.
 app.setPath("userData", path.join(app.getPath("appData"), "JZ-ZZANG", "AAA"));
+const hasInstanceLock = app.requestSingleInstanceLock();
+if (!hasInstanceLock) app.quit();
+app.on("second-instance", () => {
+  const window = BrowserWindow.getAllWindows()[0];
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
+});
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "aaa-asset", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }
@@ -33,6 +42,9 @@ const STARTUP_LOADING_PAGE = `data:text/html;charset=UTF-8,${encodeURIComponent(
 let store;
 let aiRuntime;
 const censoredSaveQueues = new Map();
+const assetOperations = new Map();
+const pendingRenameRecovery = new Set();
+let renamingProjectId = "";
 let activeAiCensorshipPromise = null;
 let activeAiCensorshipController = null;
 const aiCensorshipLogs = [];
@@ -132,6 +144,11 @@ async function createWindow() {
   window.on("maximize", () => window.webContents.send("window:maximized-changed", true));
   window.on("unmaximize", () => window.webContents.send("window:maximized-changed", false));
   window.on("close", (event) => {
+    if (renamingProjectId) {
+      event.preventDefault();
+      window.focus();
+      return;
+    }
     if (approvedCloseWindows.has(window) || !window.__aaaApplicationLoaded) return;
     if (updateState.status === "downloading") {
       event.preventDefault();
@@ -219,7 +236,7 @@ async function ensureCensorshipCopy(project, asset, overwrite = false) {
   return { ...asset, reviewStatus: "unreviewed", cleanedPath: outputPath };
 }
 
-function validateProjectConfig(input) {
+function validateProjectConfig(input, checkCollisions = true) {
   const id = requiredText(input?.id, "프로젝트 ID");
   const name = requiredText(input?.name, "프로젝트 이름");
   const savePath = typeof input?.savePath === "string" && input.savePath.trim() ? path.resolve(input.savePath.trim()) : "";
@@ -261,15 +278,36 @@ function validateProjectConfig(input) {
     const withoutTokens = template.replace(/\{tag:[^}]+\}/g, "").replaceAll("{extension}", "");
     if (/[{}]/.test(withoutTokens)) throw new Error(`${name}에 알 수 없는 분류 기준이나 구간이 있습니다.`);
   }
-  const collision = findPathRuleCollision(tags, pathRules);
-  if (collision) {
-    if (collision.firstRule) throw new Error(`${collision.firstRule}와 ${collision.secondRule}가 같은 경로를 사용합니다. ${collision.path}`);
-    throw new Error(`에셋 저장 규칙에서 서로 다른 조합이 같은 경로를 만듭니다: ${collision.path} (${collision.first.join(", ")} / ${collision.second.join(", ")})`);
-  }
+  if (checkCollisions) validatePathCollision(findPathRuleCollision(tags, pathRules));
   const censorshipConfig = input?.censorshipConfig && typeof input.censorshipConfig === "object" ? input.censorshipConfig : {};
   censorshipConfig.enabled = Boolean(savePath) && censorshipConfig.enabled === true;
   delete censorshipConfig.outputPath;
   return { id, name, savePath, tags, pathTemplate, externalTracking, censorshipConfig };
+}
+
+function validatePathCollision(collision) {
+  if (!collision) return;
+  if (collision.firstRule) throw new Error(`${collision.firstRule}와 ${collision.secondRule}가 같은 경로를 사용합니다. ${collision.path}`);
+  throw new Error(`에셋 저장 규칙에서 서로 다른 조합이 같은 경로를 만듭니다: ${collision.path} (${collision.first.join(", ")} / ${collision.second.join(", ")})`);
+}
+
+function requireAssetsAvailable(projectId) {
+  if (projectId && pendingRenameRecovery.has(projectId)) throw new Error("이 프로젝트의 파일 이름 변경을 복구해야 합니다. 앱을 다시 열어 주세요.");
+  if (projectId && projectId === renamingProjectId) throw new Error("파일 이름을 변경하고 있습니다. 작업이 끝난 뒤 다시 시도해 주세요.");
+}
+
+function handleAssetOperation(channel, getProjectId, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    const projectId = String(getProjectId(...args) || "").trim();
+    requireAssetsAvailable(projectId);
+    assetOperations.set(projectId, (assetOperations.get(projectId) || 0) + 1);
+    try { return await handler(event, ...args); }
+    finally {
+      const remaining = assetOperations.get(projectId) - 1;
+      if (remaining) assetOperations.set(projectId, remaining);
+      else assetOperations.delete(projectId);
+    }
+  });
 }
 
 async function archiveEntry(entries, name, filePath) {
@@ -613,6 +651,7 @@ function registerIpc() {
     }
   });
   ipcMain.handle("updates:install", async () => {
+    if (renamingProjectId) throw new Error("파일 이름 변경이 끝난 뒤 업데이트를 설치해 주세요.");
     if (!app.isPackaged || !electronAutoUpdater) throw new Error("설치된 앱에서만 업데이트할 수 있습니다.");
     if (updateState.status !== "available" || updateInstallRequested) return updateState;
     updateInstallRequested = true;
@@ -844,13 +883,66 @@ function registerIpc() {
     if (censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot({ savePath }), { recursive: true });
     return store.createProject({ name, savePath, censorshipConfig });
   });
-  ipcMain.handle("projects:delete", (_event, id) => store.deleteProject(requiredText(id, "프로젝트 ID")));
-  ipcMain.handle("projects:save", async (_event, input) => {
-    const validated = validateProjectConfig(input);
-    if (validated.savePath) await fs.promises.mkdir(originAssetRoot(validated), { recursive: true });
-    if (validated.censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot(validated), { recursive: true });
-    const project = store.saveProject(validated);
-    return store.getProject(project.id);
+  ipcMain.handle("projects:delete", (_event, id) => {
+    const projectId = requiredText(id, "프로젝트 ID");
+    requireAssetsAvailable(projectId);
+    return store.deleteProject(projectId);
+  });
+  ipcMain.handle("projects:preview-asset-renames", async (_event, input) => {
+    const validated = validateProjectConfig(input, false);
+    requireAssetsAvailable(validated.id);
+    const previous = store.getProject(validated.id);
+    if (!previous) throw new Error("프로젝트를 찾을 수 없습니다.");
+    const plan = await inspectAssetRenamePlan(previous, validated, store.listAssets(validated.id));
+    return plan.summary;
+  });
+  ipcMain.handle("projects:save", async (event, input, rename) => {
+    const validated = validateProjectConfig(input, false);
+    const id = validated.id;
+    requireAssetsAvailable(id);
+    if (!store.getProject(id)) throw new Error("프로젝트를 찾을 수 없습니다.");
+    if (!rename) {
+      validatePathCollision(await findPathRuleCollisionAsync(validated.tags, projectPathRules(validated)));
+      if (validated.savePath) await fs.promises.mkdir(originAssetRoot(validated), { recursive: true });
+      if (validated.censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot(validated), { recursive: true });
+      requireAssetsAvailable(id);
+      if (!store.getProject(id)) throw new Error("프로젝트를 찾을 수 없습니다.");
+      return store.saveProject(validated);
+    }
+
+    if (renamingProjectId || assetOperations.has(id) || ["downloading", "installing"].includes(updateState.status)) {
+      throw new Error("진행 중인 이미지 작업이나 업데이트가 끝난 뒤 다시 시도해 주세요.");
+    }
+    const requestId = requiredText(rename.requestId, "파일 변경 요청 ID");
+    renamingProjectId = id;
+    let lastPhase = "";
+    let lastReport = 0;
+    const report = (phase, completed, total) => {
+      const now = Date.now();
+      if (phase === lastPhase && completed !== total && now - lastReport < 100) return;
+      lastPhase = phase;
+      lastReport = now;
+      try {
+        if (!event.sender.isDestroyed()) event.sender.send("projects:asset-rename-progress", { requestId, phase, completed, total });
+      } catch {}
+    };
+    try {
+      report("planning", 0, 0);
+      const previous = store.getProject(id);
+      const assets = store.listAssets(id);
+      const plan = await inspectAssetRenamePlan(previous, validated, assets);
+      if (rename.key !== plan.summary.key || !plan.changes.length) {
+        throw new Error("에셋 목록이나 파일 상태가 바뀌었습니다. 설정 저장을 다시 눌러 주세요.");
+      }
+      validatePathCollision(await findPathRuleCollisionAsync(validated.tags, projectPathRules(validated)));
+      if (validated.censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot(validated), { recursive: true });
+      return await applyAssetRenames(store, previous, validated, assets, plan.changes, report);
+    } catch (error) {
+      if (store.listAssetRenameJobs().some((job) => job.projectId === id)) pendingRenameRecovery.add(id);
+      throw error;
+    } finally {
+      renamingProjectId = "";
+    }
   });
   ipcMain.handle("path-rules:preview", (_event, input) => {
     const project = validateProjectConfig(input.project);
@@ -1136,7 +1228,7 @@ function registerIpc() {
     await Promise.race([activeAiCensorshipPromise.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 5000))]);
     return true;
   });
-  ipcMain.handle("assets:ai-censor", async (event, input) => {
+  handleAssetOperation("assets:ai-censor", (input) => input?.projectId, async (event, input) => {
     if (activeAiCensorshipPromise) throw new Error("이미 AI 검열 작업이 실행 중입니다.");
     const packagedWorkerPath = app.isPackaged ? aiRuntime.installedWorkerPath() : "";
     if (app.isPackaged && !packagedWorkerPath) throw new Error("AI 검열 기능이 설치되어 있지 않거나 현재 버전과 호환되지 않습니다.");
@@ -1188,27 +1280,28 @@ function registerIpc() {
     await Promise.race([activeAiCensorshipPromise.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 5000))]);
     return true;
   });
-  ipcMain.handle("assets:refresh", async (_event, projectId) => {
+  handleAssetOperation("assets:refresh", (projectId) => projectId, async (_event, projectId) => {
     const project = store.getProject(requiredText(projectId, "프로젝트 ID"));
     if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
     return store.refreshTrackedMetadata(project.id, await refreshTrackedFiles(store.listAssets(project.id)));
   });
-  ipcMain.handle("assets:sync-external", async (_event, projectId, targetExtension) => {
+  handleAssetOperation("assets:sync-external", (projectId) => projectId, async (_event, projectId, targetExtension) => {
     const project = store.getProject(requiredText(projectId, "프로젝트 ID"));
     if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
     const extension = typeof targetExtension === "string" ? targetExtension.toLowerCase() : "";
     if (!IMAGE_EXTENSIONS.has(extension)) throw new Error("추적할 파일 확장자를 선택해 주세요.");
     return store.replaceProjectInventory(project.id, await scanProjectInventory(project, extension));
   });
-  ipcMain.handle("assets:forget", (_event, assetId) => store.removeAsset(requiredText(assetId, "에셋 ID")));
-  ipcMain.handle("assets:delete", async (_event, assetId) => {
+  const projectIdForAsset = (assetId) => store.getAsset(typeof assetId === "string" ? assetId.trim() : "")?.projectId;
+  handleAssetOperation("assets:forget", projectIdForAsset, (_event, assetId) => store.removeAsset(requiredText(assetId, "에셋 ID")));
+  handleAssetOperation("assets:delete", projectIdForAsset, async (_event, assetId) => {
     const id = requiredText(assetId, "에셋 ID");
     await (censoredSaveQueues.get(id) || Promise.resolve()).catch(() => {});
     const asset = store.getAsset(id);
     if (!asset) throw new Error("삭제할 이미지를 찾을 수 없습니다.");
     return withStagedFileDeletion([asset.savedPath, asset.cleanedPath], () => store.removeAsset(id));
   });
-  ipcMain.handle("assets:set-review", (_event, assetId, status, options) => {
+  handleAssetOperation("assets:set-review", projectIdForAsset, (_event, assetId, status, options) => {
     const id = requiredText(assetId, "에셋 ID");
     const previous = censoredSaveQueues.get(id) || Promise.resolve();
     const queued = previous.catch(() => {}).then(async () => {
@@ -1223,7 +1316,7 @@ function registerIpc() {
     queued.finally(() => { if (censoredSaveQueues.get(id) === queued) censoredSaveQueues.delete(id); }).catch(() => {});
     return queued;
   });
-  ipcMain.handle("assets:data-url", async (_event, assetId, original = false) => {
+  handleAssetOperation("assets:data-url", projectIdForAsset, async (_event, assetId, original = false) => {
     const id = requiredText(assetId, "에셋 ID");
     let row = store.getAsset(id);
     if (!original && row) {
@@ -1237,7 +1330,7 @@ function registerIpc() {
     const extension = path.extname(assetPath).slice(1).replace("jpg", "jpeg");
     return `data:image/${extension};base64,${(await fs.promises.readFile(assetPath)).toString("base64")}`;
   });
-  ipcMain.handle("assets:url", async (_event, assetId, original = false) => {
+  handleAssetOperation("assets:url", projectIdForAsset, async (_event, assetId, original = false) => {
     const id = requiredText(assetId, "에셋 ID");
     let row = store.getAsset(id);
     if (!original && row) {
@@ -1251,7 +1344,7 @@ function registerIpc() {
     if (!assetStats?.isFile()) throw new Error("이미지 파일을 찾을 수 없습니다.");
     return `aaa-asset://local/asset/${encodeURIComponent(id)}?variant=${original ? "original" : "display"}&v=${assetStats.mtimeMs}`;
   });
-  ipcMain.handle("assets:save-censored", (_event, assetId, dataUrl) => {
+  handleAssetOperation("assets:save-censored", projectIdForAsset, (_event, assetId, dataUrl) => {
     const id = requiredText(assetId, "에셋 ID");
     const previous = censoredSaveQueues.get(id) || Promise.resolve();
     const queued = previous.catch(() => {}).then(async () => {
@@ -1270,7 +1363,7 @@ function registerIpc() {
     queued.finally(() => { if (censoredSaveQueues.get(id) === queued) censoredSaveQueues.delete(id); }).catch(() => {});
     return queued;
   });
-  ipcMain.handle("assets:classify", async (_event, input) => {
+  handleAssetOperation("assets:classify", (input) => input?.projectId, async (_event, input) => {
     const project = store.getProject(requiredText(input?.projectId, "프로젝트 ID"));
     if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
     const result = await copyClassifiedAsset({
@@ -1300,13 +1393,14 @@ function registerIpc() {
   });
   ipcMain.on("window:close", (event) => BrowserWindow.fromWebContents(event.sender)?.close());
   ipcMain.handle("window:confirm-close", async (event) => {
+    if (renamingProjectId) return false;
     activeAiCensorshipController?.abort();
     await Promise.race([
       Promise.allSettled([...censoredSaveQueues.values(), activeAiCensorshipPromise].filter(Boolean)),
       new Promise((resolve) => setTimeout(resolve, 5000))
     ]);
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window) return false;
+    if (renamingProjectId || !window) return false;
     approvedCloseWindows.add(window);
     window.close();
     return true;
@@ -1314,10 +1408,18 @@ function registerIpc() {
 }
 
 app.whenReady().then(async () => {
+  if (!hasInstanceLock) return;
   const initialWindow = await createWindow();
   await new Promise((resolve) => setTimeout(resolve, 0));
   const databasePath = path.join(app.getPath("userData"), "aaa.sqlite");
   store = new Store(databasePath);
+  for (const job of store.listAssetRenameJobs()) {
+    try { await recoverAssetRenames(store, job); }
+    catch (error) {
+      pendingRenameRecovery.add(job.projectId);
+      console.error("에셋 파일 이름 변경 복구 실패", job.projectId, error);
+    }
+  }
   aiRuntime = new AiRuntimeManager(app);
   protocol.handle("aaa-asset", async (request) => {
     const url = new URL(request.url);
@@ -1381,7 +1483,11 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (renamingProjectId) {
+    event.preventDefault();
+    return;
+  }
   aiRuntime?.cancelInstall();
   for (const preview of animationPreviewFiles.values()) {
     try { fs.unlinkSync(preview.filePath); } catch {}

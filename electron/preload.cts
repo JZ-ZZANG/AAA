@@ -62,7 +62,13 @@ contextBridge.exposeInMainWorld("aaa", {
     export: (id) => ipcRenderer.invoke("projects:export", id),
     charxOptions: (id) => ipcRenderer.invoke("projects:charx-options", id),
     exportCharx: (input) => ipcRenderer.invoke("projects:export-charx", input),
-    save: (input) => ipcRenderer.invoke("projects:save", input),
+    previewAssetRenames: (input) => ipcRenderer.invoke("projects:preview-asset-renames", input),
+    save: (input, rename) => ipcRenderer.invoke("projects:save", input, rename),
+    onAssetRenameProgress: (callback) => {
+      const listener = (_event, progress) => callback(progress);
+      ipcRenderer.on("projects:asset-rename-progress", listener);
+      return () => ipcRenderer.removeListener("projects:asset-rename-progress", listener);
+    },
     delete: (id) => ipcRenderer.invoke("projects:delete", id)
   },
   pathRules: {

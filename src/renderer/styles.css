@@ -2932,6 +2932,14 @@ input:focus, textarea:focus, select:focus {
    gap: 18px;
 }
 
+.asset-board.sidebar-collapsed {
+   grid-template-columns: minmax(0, 1fr);
+}
+
+.asset-board.sidebar-collapsed .board-sidebar {
+   display: none;
+}
+
 .board-sidebar {
    position: sticky;
    top: 0;

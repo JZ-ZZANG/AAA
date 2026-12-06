@@ -123,6 +123,11 @@ class Store {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS assets_project_created ON assets(project_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS asset_rename_jobs (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        phase TEXT NOT NULL,
+        moves TEXT NOT NULL
+      );
     `);
     const tagColumns = this.db.prepare("PRAGMA table_info(tags)").all();
     if (!tagColumns.some((column) => column.name === "group_breaks")) this.db.exec("ALTER TABLE tags ADD COLUMN group_breaks TEXT NOT NULL DEFAULT '[]'");
@@ -219,7 +224,7 @@ class Store {
     return project;
   }
 
-  saveProject({ id, name, savePath, tags, pathTemplate, externalTracking, censorshipConfig = {} }) {
+  saveProject({ id, name, savePath, tags, pathTemplate, externalTracking, censorshipConfig = {} }, assetRenames = []) {
     const now = new Date().toISOString();
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -236,12 +241,38 @@ class Store {
         INSERT INTO path_rules (project_id, template) VALUES (?, ?)
         ON CONFLICT(project_id) DO UPDATE SET template = excluded.template
       `).run(id, pathTemplate);
+      if (assetRenames.length) {
+        const update = this.db.prepare("UPDATE assets SET relative_path = ?, saved_path = ?, cleaned_path = ? WHERE id = ? AND project_id = ?");
+        for (const asset of assetRenames) {
+          const result = update.run(asset.relativePath, asset.savedPath, asset.cleanedPath, asset.id, id);
+          if (Number(result.changes) !== 1) throw new Error("저장 중 에셋 목록이 바뀌었습니다.");
+        }
+        this.clearAssetRenameJob(id);
+      }
+      const project = this.getProject(id);
       this.db.exec("COMMIT");
+      return project;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    return this.getProject(id);
+  }
+
+  recordAssetRenameJob({ projectId, phase, moves }) {
+    this.db.prepare("INSERT INTO asset_rename_jobs (project_id, phase, moves) VALUES (?, ?, ?)").run(projectId, phase, JSON.stringify(moves));
+  }
+
+  setAssetRenamePhase(projectId, phase) {
+    this.db.prepare("UPDATE asset_rename_jobs SET phase = ? WHERE project_id = ?").run(phase, projectId);
+  }
+
+  listAssetRenameJobs() {
+    return this.db.prepare("SELECT project_id AS projectId, phase, moves FROM asset_rename_jobs").all()
+      .map((row) => ({ ...row, moves: JSON.parse(row.moves) }));
+  }
+
+  clearAssetRenameJob(projectId) {
+    this.db.prepare("DELETE FROM asset_rename_jobs WHERE project_id = ?").run(projectId);
   }
 
   listPrompts(projectId) {
