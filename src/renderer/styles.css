@@ -1895,6 +1895,25 @@ input:focus, textarea:focus, select:focus {
    background: var(--bg-hover);
 }
 
+.asset-range-fill-options {
+   display: grid;
+   gap: 12px;
+}
+
+.asset-range-fill-options label {
+   display: flex;
+   align-items: center;
+   gap: 8px;
+}
+
+.asset-range-fill-options input {
+   width: 16px;
+   height: 16px;
+   margin: 0;
+   padding: 0;
+   accent-color: var(--accent);
+}
+
 /* Lorebook */
 .project-page:has(.lorebook-page) {
    display: flex;

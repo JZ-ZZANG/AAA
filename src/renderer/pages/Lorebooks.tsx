@@ -183,7 +183,7 @@ function Lorebooks({ project, api = null }) {
       ordered.splice(targetIndex + (edge === "after" ? 1 : 0), 0, source);
       const reordered = ordered.map((entry, position) => ({ ...entry, position }));
       replaceEntries(reordered);
-      await api.reorder(project.id, reordered.map((entry) => entry.id));
+      await entryApi.reorder(project.id, reordered.map((entry) => entry.id));
       setStatus("순서 저장됨");
     } catch (reason) { setStatus(reason.message); }
   }

@@ -1,4 +1,4 @@
-type TagValue = { id: string; label?: string; value: string };
+export type TagValue = { id: string; label?: string; value: string };
 type RuleTag = { id: string; name: string; values: TagValue[]; groupBreaks?: number[] };
 
 export function pathRuleTokens(tags: Pick<RuleTag, "id" | "name" | "groupBreaks">[]) {

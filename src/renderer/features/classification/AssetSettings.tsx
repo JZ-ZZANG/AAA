@@ -5,7 +5,7 @@ import { DeleteConfirmModal } from "../../components/Shell";
 import { EXTENSIONS, ORIGINAL_EXTENSION, TRACKED_EXTENSIONS } from "../../shared/image-formats";
 import { withProjectCensorshipDefaults } from "../censorship/settings";
 import { classificationProjectAreas } from "./layout";
-import { findNumberRange, parseNumberRange } from "./number-range";
+import { expandNumberRange, fillNumberRange, findNumberRange, parseNumberRange } from "./number-range";
 import { classificationPathRules, editableRule, isGroupSeparator, parseTagValues, pathRuleTokens, storedRule, tagValueLines } from "./path-rule-editor";
 import { Progress } from "./Progress";
 
@@ -17,12 +17,24 @@ type RangeMenu = NonNullable<ReturnType<typeof findNumberRange>> & {
   y: number;
 };
 
+type RangeFill = ReturnType<typeof fillNumberRange>;
+type RangeFillDialog = {
+  menu: RangeMenu;
+  skip: RangeFill;
+  overwrite: RangeFill;
+};
+
 type DeleteTarget =
   | { kind: "tag"; id: string; name: string; groupBreaks?: number[] }
   | { kind: "rule"; id: string; name: string };
 
 function makeId() {
   return crypto.randomUUID();
+}
+
+function rangeFillError({ count, duplicate }: RangeFill) {
+  if (duplicate !== undefined) return `이미 사용 중인 저장값과 겹칩니다 (${duplicate}).`;
+  return count ? "" : "이 범위에 사용할 수 있는 번호가 없습니다.";
 }
 
 function editableRules(project) {
@@ -83,6 +95,8 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   const [message, setMessage] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [rangeMenu, setRangeMenu] = useState<RangeMenu | null>(null);
+  const [rangeFillDialog, setRangeFillDialog] = useState<RangeFillDialog | null>(null);
+  const [skipAssigned, setSkipAssigned] = useState(true);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [syncingExternal, setSyncingExternal] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -90,6 +104,8 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [draftLayout, setDraftLayout] = useState(layout);
+  const selectedFill = rangeFillDialog && (skipAssigned ? rangeFillDialog.skip : rangeFillDialog.overwrite);
+  const fillError = selectedFill ? rangeFillError(selectedFill) : "";
   const template = rules.map((rule) => storedRule(rule.text, draft.tags)).filter(Boolean).join("\n");
   const pathRules = classificationPathRules(template, draft.tags);
   const { ruleTags, sidebarTagIds, cardTagIds, topbarTagIds } = classificationProjectAreas(draft.tags, pathRules, draftLayout);
@@ -177,17 +193,55 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     });
   }
 
+  function focusRangeInput({ input, start }: RangeMenu) {
+    requestAnimationFrame(() => {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(start, start);
+    });
+  }
+
+  function closeRangeFillDialog() {
+    if (!rangeFillDialog) return;
+    setRangeFillDialog(null);
+    focusRangeInput(rangeFillDialog.menu);
+  }
+
+  function applyRangeFill(menu: RangeMenu, fill: RangeFill) {
+    setRangeFillDialog(null);
+    if (menu.input.value !== menu.text) return;
+    const error = rangeFillError(fill);
+    if (error) {
+      setMessage(error);
+    } else {
+      updateTag(menu.tagId, { values: fill.values });
+      setMessage("");
+    }
+    focusRangeInput(menu);
+  }
+
   function applyNumberRange() {
     if (!rangeMenu) return;
-    const { tagId, input, text, lineIndex, start, numbers } = rangeMenu;
+    const { tagId, input, text, lineIndex } = rangeMenu;
     setRangeMenu(null);
     const tag = draft.tags.find((item) => item.id === tagId);
-    if (!tag) return;
-    const valueIndex = lineIndex - tagValueLines(tag).slice(0, lineIndex).filter((line) => line === "---").length;
+    if (!tag || input.value !== text) return;
+    const valueIndex = lineIndex - tagValueLines(tag).slice(0, lineIndex).filter(isGroupSeparator).length;
     const placeholder = tag.values[valueIndex];
-    if (!placeholder || input.value !== text) return;
+    if (!placeholder) return;
 
-    const entries = numbers.map((number, index) => ({
+    if (rangeMenu.fill) {
+      const overwrite = fillNumberRange(tag.values, valueIndex, rangeMenu, false);
+      if (overwrite.hasAssignedValues) {
+        const skip = fillNumberRange(tag.values, valueIndex, rangeMenu, true);
+        setSkipAssigned(true);
+        setRangeFillDialog({ menu: rangeMenu, skip, overwrite });
+      } else {
+        applyRangeFill(rangeMenu, overwrite);
+      }
+      return;
+    }
+
+    const entries = expandNumberRange(rangeMenu).map((number, index) => ({
       id: index === 0 ? placeholder.id : makeId(),
       label: number,
       value: number
@@ -196,10 +250,7 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
       values: tag.values.toSpliced(valueIndex, 1, ...entries),
       groupBreaks: (tag.groupBreaks ?? []).map((index) => index > valueIndex ? index + entries.length - 1 : index)
     });
-    requestAnimationFrame(() => {
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(start, start);
-    });
+    focusRangeInput(rangeMenu);
   }
 
   useEffect(() => {
@@ -333,6 +384,27 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
       onClose={() => setDeleteTarget(null)}
       onConfirm={confirmDelete}
     />}
+    {rangeFillDialog && selectedFill && <div className="modal-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) closeRangeFillDialog();
+    }}>
+      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="asset-range-fill-title" onKeyDown={(event) => {
+        if (event.key === "Escape") closeRangeFillDialog();
+      }}>
+        <div className="modal-heading">
+          <h2 id="asset-range-fill-title">기존 저장값 처리</h2>
+          <button type="button" className="modal-close icon-button" aria-label="닫기" onClick={closeRangeFillDialog}><X size={18} /></button>
+        </div>
+        <div className="asset-range-fill-options" role="radiogroup" aria-labelledby="asset-range-fill-title">
+          <label><input type="radio" name="asset-range-fill" autoFocus checked={skipAssigned} onChange={() => setSkipAssigned(true)} />건너뛰기</label>
+          <label><input type="radio" name="asset-range-fill" checked={!skipAssigned} onChange={() => setSkipAssigned(false)} />덮어쓰기</label>
+        </div>
+        {fillError && <p className="error" role="alert">{fillError}</p>}
+        <div className="modal-actions">
+          <button type="button" className="text-button" onClick={closeRangeFillDialog}>취소</button>
+          <button type="button" className="primary-button" disabled={Boolean(fillError)} onClick={() => applyRangeFill(rangeFillDialog.menu, selectedFill)}>적용</button>
+        </div>
+      </section>
+    </div>}
     {rangeMenu && createPortal(
       <div className="asset-range-context-menu" style={{ left: rangeMenu.x, top: rangeMenu.y }} onPointerDown={(event) => event.stopPropagation()}>
         <button
@@ -346,7 +418,7 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
             setRangeMenu(null);
             rangeMenu.input.focus({ preventScroll: true });
           }}
-        >숫자 범위 자동완성</button>
+        >{rangeMenu.fill ? "저장값에 번호 붙이기" : "숫자 범위 자동완성"}</button>
       </div>,
       document.body
     )}
