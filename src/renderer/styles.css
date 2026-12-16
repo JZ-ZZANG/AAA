@@ -5416,6 +5416,44 @@ input:focus, textarea:focus, select:focus {
    min-height: 0;
    overflow-y: auto;
    scrollbar-gutter: stable;
+   scroll-padding-top: 36px;
+}
+
+.censorship-group-heading {
+   position: sticky;
+   top: 0;
+   z-index: 1;
+   background: var(--bg-panel);
+}
+
+.censorship-group-heading button {
+   display: grid;
+   grid-template-columns: auto minmax(0, 1fr) auto;
+   align-items: center;
+   gap: 6px;
+   width: 100%;
+   min-height: 36px;
+   padding: 6px 8px;
+   border: 0;
+   border-radius: var(--radius-sm);
+   background: var(--bg-input);
+   color: var(--text-main);
+   text-align: left;
+}
+
+.censorship-group-heading button:hover {
+   background: var(--bg-hover);
+}
+
+.censorship-group-heading strong {
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+}
+
+.censorship-group-heading span {
+   color: var(--text-muted);
+   font-size: var(--font-meta);
 }
 
 .censorship-list-tools {
@@ -5473,7 +5511,7 @@ input:focus, textarea:focus, select:focus {
    padding: 0;
 }
 
-.censorship-file-list > button {
+.censorship-file-group > button {
    display: grid;
    grid-template-columns: 8px minmax(0, 1fr);
    gap: 4px 8px;
@@ -5487,16 +5525,16 @@ input:focus, textarea:focus, select:focus {
    text-align: left;
 }
 
-.censorship-file-list > button:hover {
+.censorship-file-group > button:hover {
    background: var(--bg-hover);
 }
 
-.censorship-file-list > button.active {
+.censorship-file-group > button.active {
    border-color: var(--border-strong);
    background: var(--bg-selected);
 }
 
-.censorship-file-list.editing > button {
+.censorship-file-list.editing .censorship-file-group > button {
    grid-template-columns: 16px minmax(0, 1fr);
 }
 
@@ -5517,7 +5555,7 @@ input:focus, textarea:focus, select:focus {
    background: var(--accent);
 }
 
-.censorship-file-list > button > span:nth-child(2) {
+.censorship-file-group > button > span:nth-child(2) {
    overflow: hidden;
    text-overflow: ellipsis;
    white-space: nowrap;

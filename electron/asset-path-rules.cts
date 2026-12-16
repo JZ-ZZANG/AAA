@@ -197,6 +197,31 @@ function projectPathMatcher(project, { requireImageExtension = false } = {}) {
   return (relativePath) => matchers.some((match) => match(relativePath));
 }
 
+function censorshipAssets(project, assets) {
+  if (!project?.tags?.length) return [];
+  const readers = projectPathRules(project).map((rule, ruleIndex) => ({
+    ruleIndex,
+    read: pathRuleValueReader(rule.tags, rule.template, false),
+    tags: rule.tags.map((tag) => ({
+      id: tag.id,
+      valueIds: new Map(tag.values.map(({ value, id }) => [value.replaceAll("\\", "/").toLowerCase(), id]))
+    }))
+  }));
+  const result = [];
+  for (const asset of assets) {
+    for (const { ruleIndex, read, tags } of readers) {
+      const match = read(asset.relativePath);
+      if (!match) continue;
+      const selections = Object.fromEntries(tags.map(({ id, valueIds }, index) => [
+        id, valueIds.get(match.groups[`tag${index}`].toLowerCase())
+      ]));
+      result.push({ ...asset, ruleIndex, selections });
+      break;
+    }
+  }
+  return result;
+}
+
 function classificationCards(project, assets, selections) {
   const assetsByPath = new Map();
   for (const asset of assets) {
@@ -219,6 +244,6 @@ function classificationCards(project, assets, selections) {
 
 module.exports = {
   IMAGE_EXTENSIONS, PROJECT_EXTENSIONS, renderRelativePath, findPathRuleCollision, projectPathMatcher,
-  classificationCards, assetPathKey, projectPathRules, referencedTags, renderPathRule, restorePathTemplate, censorshipOutputExtension, censoredOutputPath,
+  classificationCards, censorshipAssets, assetPathKey, projectPathRules, referencedTags, renderPathRule, restorePathTemplate, censorshipOutputExtension, censoredOutputPath,
   findPathRuleCollisionAsync, pathRuleValueReader, renderTagValues, validateRelativeAssetPath
 };

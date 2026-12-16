@@ -112,3 +112,36 @@ test("모든 분류 값에 구간 규칙이 있어도 독립 규칙에 접근할
   const standalone = { tags: [], groupTagIds: [] };
   assert.deepEqual(classificationRulesForSelection([first, second, standalone], tags, [], { category: "a" }), [first, standalone]);
 });
+
+test("검열 목록은 설정한 사이드바, 상단바, 카드 순서대로 존재하는 에셋만 묶는다", async () => {
+  const { classificationAssetGroups, classificationProjectAreas } = await import("../src/renderer/features/classification/layout.ts");
+  const tags = ["face", "pose", "character"].map((id) => ({
+    id, name: id, values: ["z", "a"].map((value) => ({ id: value, label: id + value, value }))
+  }));
+  const rules = [{ tags, groupTagIds: [] }];
+  const areas = classificationProjectAreas(tags, rules, { sidebarTagIds: ["character"], topbarTagIds: ["pose"] });
+  const assets = ["aaa", "azz", "zza", "zzz", "zaz"].map((id) => ({
+    id, ruleIndex: 0, selections: { character: id[0], pose: id[1], face: id[2] }
+  }));
+  const groups = classificationAssetGroups(assets, rules, areas);
+  assert.deepEqual(groups.map((group) => group.label), ["characterz", "charactera"]);
+  assert.deepEqual(groups.map((group) => group.assets.map((asset) => asset.id)), [["zzz", "zza", "zaz"], ["azz", "aaa"]]);
+});
+
+test("검열 목록에서 구간 밖의 독립 저장 규칙도 분류 화면과 같은 항목에 배치한다", async () => {
+  const { classificationAssetGroups, classificationProjectAreas } = await import("../src/renderer/features/classification/layout.ts");
+  const { classificationPathRules } = await import("../src/renderer/features/classification/path-rule-editor.ts");
+  const tags = [
+    { id: "category", name: "종류", groupBreaks: [1], values: [{ id: "a", value: "A" }, { id: "b", value: "B" }] },
+    { id: "scene", name: "장면", values: [{ id: "one", value: "01" }] }
+  ];
+  const rules = classificationPathRules("{group:category:2}/{tag:scene}.{extension}\n{tag:scene}.{extension}", tags);
+  const areas = classificationProjectAreas(tags, rules, {});
+  const assets = [
+    { ruleIndex: 0, selections: { category: "b", scene: "one" } },
+    { ruleIndex: 1, selections: { scene: "one" } }
+  ];
+  const groups = classificationAssetGroups(assets, rules, areas);
+  assert.deepEqual(groups.map((group) => group.label), ["A", "B"]);
+  assert.deepEqual(groups.flatMap((group) => group.assets), [assets[1], assets[0]]);
+});

@@ -41,7 +41,7 @@ function ProjectPage({ project, onBack, onProjectChanged, classificationLayout, 
   else if (tab === "prompts") content = <Prompts project={project} />;
   else if (tab === "lorebook") content = <Lorebooks project={project} />;
   else if (tab === "situation") content = <Prompts project={project} kind="situation" />;
-  else if (tab === "censorship" && project.censorshipConfig.enabled) content = <Censorship project={project} />;
+  else if (tab === "censorship" && project.censorshipConfig.enabled) content = <Censorship project={project} layout={classificationLayout} />;
   else if (tab === "export") content = <ExportProject project={project} />;
   return <><ProjectTitlebarNav project={project} tab={tab} onTab={setTab} onHome={onBack} /><main className="page project-page">{content}</main></>;
 }

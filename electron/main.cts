@@ -4,12 +4,13 @@ const fs = require("node:fs");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { Store } = require("./store.cjs");
 const { copyClassifiedAsset, renderRelativePath, IMAGE_EXTENSIONS, PROJECT_EXTENSIONS } = require("./classification.cjs");
-const { classificationCards, findPathRuleCollision, findPathRuleCollisionAsync, projectPathMatcher, projectPathRules, restorePathTemplate, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
+const { classificationCards, censorshipAssets, findPathRuleCollision, findPathRuleCollisionAsync, projectPathMatcher, projectPathRules, restorePathTemplate, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
 const { calculateAssetProgress } = require("./asset-progress.cjs");
 const { inspectAssetRenamePlan, applyAssetRenames, recoverAssetRenames } = require("./asset-renames.cjs");
 const { scanProjectInventory, refreshTrackedFiles } = require("./external-sync.cjs");
 const { createAnimation, saveGeneratedAnimation } = require("./gif.cjs");
 const { inspectAiModel, runAiCensorship } = require("./ai-censorship.cjs");
+const { createCensorshipQueue } = require("./censorship-queue.cjs");
 const { withStagedFileDeletion } = require("./safe-delete.cjs");
 const { originAssetRoot, cleanedAssetRoot } = require("./project-paths.cjs");
 const { createZip, readArchive, safeArchiveName } = require("./project-archive.cjs");
@@ -41,7 +42,7 @@ const STARTUP_LOADING_PAGE = `data:text/html;charset=UTF-8,${encodeURIComponent(
 
 let store;
 let aiRuntime;
-const censoredSaveQueues = new Map();
+const censorshipQueue = createCensorshipQueue();
 const assetOperations = new Map();
 const pendingRenameRecovery = new Set();
 let renamingProjectId = "";
@@ -220,20 +221,32 @@ function projectFolderName(name) {
   return value;
 }
 
-async function ensureCensorshipCopy(project, asset, overwrite = false) {
-  if (!project.censorshipConfig.enabled || !projectPathMatcher(project, { requireImageExtension: true })(asset.relativePath)) return asset;
+async function ensureCensorshipCopy(id, overwrite = false) {
+  const asset = store.getAsset(id);
+  const project = asset ? store.getProject(asset.projectId) : null;
+  if (!project?.censorshipConfig.enabled || !projectPathMatcher(project, { requireImageExtension: true })(asset.relativePath)) return;
   const sourceStats = await statsOrNull(asset.savedPath);
-  if (!sourceStats?.isFile()) return asset;
+  if (!sourceStats?.isFile()) return;
   const outputExtension = censorshipOutputExtension(project, asset.savedPath);
   const outputPath = censoredOutputPath(project, asset);
-  if (!overwrite && await statsOrNull(asset.cleanedPath || outputPath)) return asset;
+  if (!overwrite && await statsOrNull(asset.cleanedPath || outputPath)) return;
   await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
   const sourceExtension = path.extname(asset.savedPath).toLowerCase();
   const sameFormat = sourceExtension === outputExtension || [sourceExtension, outputExtension].every((extension) => extension === ".jpg" || extension === ".jpeg");
   if (sameFormat) await fs.promises.copyFile(asset.savedPath, outputPath);
   else await require("sharp")(asset.savedPath, { animated: true }).toFormat(outputExtension.slice(1) === "jpg" ? "jpeg" : outputExtension.slice(1)).toFile(outputPath);
   store.setAssetReview(asset.id, "unreviewed", outputPath);
-  return { ...asset, reviewStatus: "unreviewed", cleanedPath: outputPath };
+}
+
+async function displayAssetFile(id, original) {
+  if (!original) await censorshipQueue.enqueue(id, "copy", () => ensureCensorshipCopy(id));
+  const row = store.getAsset(id);
+  const useCleaned = !original && row?.cleanedPath && ["auto", "manual"].includes(row.reviewStatus);
+  const cleanedStats = useCleaned ? await statsOrNull(row.cleanedPath) : null;
+  if (cleanedStats?.isFile()) return { assetPath: row.cleanedPath, assetStats: cleanedStats };
+  const assetStats = row?.savedPath ? await statsOrNull(row.savedPath) : null;
+  if (!assetStats?.isFile()) throw new Error("이미지 파일을 찾을 수 없습니다.");
+  return { assetPath: row.savedPath, assetStats };
 }
 
 function validateProjectConfig(input, checkCollisions = true) {
@@ -1163,8 +1176,7 @@ function registerIpc() {
   ipcMain.handle("assets:list-for-censorship", (_event, projectId) => {
     const project = store.getProject(requiredText(projectId, "프로젝트 ID"));
     if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
-    const matchesRule = projectPathMatcher(project);
-    return store.listAssets(project.id).filter((asset) => matchesRule(asset.relativePath));
+    return censorshipAssets(project, store.listAssets(project.id));
   });
   ipcMain.handle("assets:ai-logs", () => aiCensorshipLogs.map((entry) => ({ ...entry })));
   ipcMain.handle("standalone-ai:run", async (event, input) => {
@@ -1296,58 +1308,34 @@ function registerIpc() {
   handleAssetOperation("assets:forget", projectIdForAsset, (_event, assetId) => store.removeAsset(requiredText(assetId, "에셋 ID")));
   handleAssetOperation("assets:delete", projectIdForAsset, async (_event, assetId) => {
     const id = requiredText(assetId, "에셋 ID");
-    await (censoredSaveQueues.get(id) || Promise.resolve()).catch(() => {});
+    await censorshipQueue.pendingFor(id)?.catch(() => {});
     const asset = store.getAsset(id);
     if (!asset) throw new Error("삭제할 이미지를 찾을 수 없습니다.");
     return withStagedFileDeletion([asset.savedPath, asset.cleanedPath], () => store.removeAsset(id));
   });
   handleAssetOperation("assets:set-review", projectIdForAsset, (_event, assetId, status, options) => {
     const id = requiredText(assetId, "에셋 ID");
-    const previous = censoredSaveQueues.get(id) || Promise.resolve();
-    const queued = previous.catch(() => {}).then(async () => {
+    return censorshipQueue.enqueue(id, "write", async () => {
       if (status === "unreviewed" && options?.preserveCensored !== true) {
-        const asset = store.getAsset(id);
-        const project = asset ? store.getProject(asset.projectId) : null;
-        if (project && asset) await ensureCensorshipCopy(project, asset, true);
+        await ensureCensorshipCopy(id, true);
       }
       return store.setAssetReview(id, status);
     });
-    censoredSaveQueues.set(id, queued);
-    queued.finally(() => { if (censoredSaveQueues.get(id) === queued) censoredSaveQueues.delete(id); }).catch(() => {});
-    return queued;
   });
   handleAssetOperation("assets:data-url", projectIdForAsset, async (_event, assetId, original = false) => {
     const id = requiredText(assetId, "에셋 ID");
-    let row = store.getAsset(id);
-    if (!original && row) {
-      const project = store.getProject(row.projectId);
-      if (project) await ensureCensorshipCopy(project, row);
-      row = store.getAsset(id);
-    }
-    const cleanedExists = row?.cleanedPath ? await statsOrNull(row.cleanedPath) : null;
-    const assetPath = !original && ["auto", "manual"].includes(row?.reviewStatus) && cleanedExists?.isFile() ? row.cleanedPath : row?.savedPath;
-    if (!assetPath || !(await statsOrNull(assetPath))?.isFile()) throw new Error("이미지 파일을 찾을 수 없습니다.");
+    const { assetPath } = await displayAssetFile(id, original);
     const extension = path.extname(assetPath).slice(1).replace("jpg", "jpeg");
     return `data:image/${extension};base64,${(await fs.promises.readFile(assetPath)).toString("base64")}`;
   });
   handleAssetOperation("assets:url", projectIdForAsset, async (_event, assetId, original = false) => {
     const id = requiredText(assetId, "에셋 ID");
-    let row = store.getAsset(id);
-    if (!original && row) {
-      const project = store.getProject(row.projectId);
-      if (project) await ensureCensorshipCopy(project, row);
-      row = store.getAsset(id);
-    }
-    const cleanedExists = row?.cleanedPath ? await statsOrNull(row.cleanedPath) : null;
-    const assetPath = !original && ["auto", "manual"].includes(row?.reviewStatus) && cleanedExists?.isFile() ? row.cleanedPath : row?.savedPath;
-    const assetStats = assetPath ? await statsOrNull(assetPath) : null;
-    if (!assetStats?.isFile()) throw new Error("이미지 파일을 찾을 수 없습니다.");
+    const { assetStats } = await displayAssetFile(id, original);
     return `aaa-asset://local/asset/${encodeURIComponent(id)}?variant=${original ? "original" : "display"}&v=${assetStats.mtimeMs}`;
   });
   handleAssetOperation("assets:save-censored", projectIdForAsset, (_event, assetId, dataUrl) => {
     const id = requiredText(assetId, "에셋 ID");
-    const previous = censoredSaveQueues.get(id) || Promise.resolve();
-    const queued = previous.catch(() => {}).then(async () => {
+    return censorshipQueue.enqueue(id, "write", async () => {
       const asset = store.getAsset(id);
       if (!asset) throw new Error("에셋을 찾을 수 없습니다.");
       const project = store.getProject(asset.projectId);
@@ -1359,9 +1347,6 @@ function registerIpc() {
       store.setAssetReview(id, "manual", outputPath);
       return outputPath;
     });
-    censoredSaveQueues.set(id, queued);
-    queued.finally(() => { if (censoredSaveQueues.get(id) === queued) censoredSaveQueues.delete(id); }).catch(() => {});
-    return queued;
   });
   handleAssetOperation("assets:classify", (input) => input?.projectId, async (_event, input) => {
     const project = store.getProject(requiredText(input?.projectId, "프로젝트 ID"));
@@ -1396,7 +1381,7 @@ function registerIpc() {
     if (renamingProjectId) return false;
     activeAiCensorshipController?.abort();
     await Promise.race([
-      Promise.allSettled([...censoredSaveQueues.values(), activeAiCensorshipPromise].filter(Boolean)),
+      Promise.allSettled([...censorshipQueue.allPending(), activeAiCensorshipPromise].filter(Boolean)),
       new Promise((resolve) => setTimeout(resolve, 5000))
     ]);
     const window = BrowserWindow.fromWebContents(event.sender);
