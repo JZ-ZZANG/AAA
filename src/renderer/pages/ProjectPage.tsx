@@ -1,6 +1,3 @@
-import { useEffect, useState } from "react";
-import { savedShortcuts, matchesShortcut } from "../preferences/shortcuts";
-import { ProjectTitlebarNav } from "../components/Shell";
 import { Classification } from "./Classification";
 import { Censorship } from "./Censorship";
 import { Prompts } from "./Prompts";
@@ -8,42 +5,16 @@ import { Lorebooks } from "./Lorebooks";
 import { Work } from "./Work";
 import { ExportProject } from "./Export";
 
-function ProjectPage({ project, onBack, onProjectChanged, classificationLayout, onClassificationLayoutChange, suspended = false }) {
-  const [tab, setTab] = useState("work");
-  useEffect(() => {
-    const shortcuts = savedShortcuts();
-    const tabShortcuts = [
-      ["work", "work"],
-      ["prompts", "prompts"],
-      ["lorebook", "lorebook"],
-      ["situation", "situation"],
-      ["classification", "classification"],
-      ["censorship", "censorship"],
-      ["export", "export"]
-    ];
-    const listener = (event) => {
-      if (suspended || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) return;
-      if (matchesShortcut(event, shortcuts.home)) {
-        event.preventDefault();
-        onBack();
-        return;
-      }
-      const match = tabShortcuts.find(([key]) => matchesShortcut(event, shortcuts[key]));
-      if (!match) return;
-      event.preventDefault();
-      if (match[1] !== "censorship" || project.censorshipConfig.enabled) setTab(match[1]);
-    };
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, [project.censorshipConfig.enabled, onBack, suspended]);
+function ProjectPage({ project, workspace, onProjectChanged, classificationLayout, onClassificationLayoutChange }) {
+  const { tab, sidebarCollapsed, toggleSidebar } = workspace;
   let content = <Work project={project} onSaved={onProjectChanged} />;
-  if (tab === "classification") content = <Classification project={project} layout={classificationLayout} onLayoutChange={onClassificationLayoutChange} onSaved={onProjectChanged} />;
-  else if (tab === "prompts") content = <Prompts project={project} />;
-  else if (tab === "lorebook") content = <Lorebooks project={project} />;
-  else if (tab === "situation") content = <Prompts project={project} kind="situation" />;
-  else if (tab === "censorship" && project.censorshipConfig.enabled) content = <Censorship project={project} layout={classificationLayout} />;
+  if (tab === "classification") content = <Classification project={project} sidebarCollapsed={sidebarCollapsed} layout={classificationLayout} onLayoutChange={onClassificationLayoutChange} onSaved={onProjectChanged} />;
+  else if (tab === "prompts") content = <Prompts project={project} sidebarCollapsed={sidebarCollapsed} />;
+  else if (tab === "lorebook") content = <Lorebooks project={project} sidebarCollapsed={sidebarCollapsed} />;
+  else if (tab === "situation") content = <Prompts project={project} sidebarCollapsed={sidebarCollapsed} kind="situation" />;
+  else if (tab === "censorship" && project.censorshipConfig.enabled) content = <Censorship onToggleSidebar={toggleSidebar} project={project} sidebarCollapsed={sidebarCollapsed} layout={classificationLayout} />;
   else if (tab === "export") content = <ExportProject project={project} />;
-  return <><ProjectTitlebarNav project={project} tab={tab} onTab={setTab} onHome={onBack} /><main className="page project-page">{content}</main></>;
+  return <main className="page project-page">{content}</main>;
 }
 
 export { ProjectPage };

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Brush, Check, Circle, Droplet, Eraser, Eye, Grid3X3, Minus, MoveDiagonal2, PaintBucket, PanelLeftClose, PanelLeftOpen, Plus, Redo2, RefreshCcw, RotateCw, SlidersHorizontal, Square, SquareDashed, Star, Sticker, Trash2, Undo2, WandSparkles } from "lucide-react";
+import { Brush, Check, Circle, Droplet, Eraser, Eye, Grid3X3, Minus, MoveDiagonal2, PaintBucket, Plus, Redo2, RefreshCcw, RotateCw, SlidersHorizontal, Square, SquareDashed, Star, Sticker, Trash2, Undo2, WandSparkles } from "lucide-react";
 import { DeleteConfirmModal } from "../../components/Shell";
 import { matchesInputShortcut, savedCensorShortcuts } from "../../preferences/shortcuts";
 import { CUSTOM_STICKERS_EVENT } from "../stickers/custom-stickers";
@@ -14,7 +14,7 @@ import { quickSelectionSetting } from "./quick-selection/settings";
 const MAX_UNDO_HISTORY = 20;
 const TWEMOJI_PAGE_SIZE = 96;
 
-export function ManualCensorEditor({ asset, project, editorSettings, onEditorSettingsChange, onClose, onSaved, onSaveError, onReset, onMarkManual, embedded = false, shortcuts = savedCensorShortcuts() }: any) {
+export function ManualCensorEditor({ asset, project, editorSettings, onEditorSettingsChange, onClose, onSaved, onSaveError, onReset, onMarkManual, onToggleSidebar, embedded = false, shortcuts = savedCensorShortcuts() }: any) {
   const canvasRef = useRef(null);
   const { mode, tool, shape, color, size, hardness, opacity, quickSensitivity, quickAntialiasing, quickExpansion } = editorSettings;
   const updateEditorSetting = (key, value) => onEditorSettingsChange((current) => ({ ...current, [key]: typeof value === "function" ? value(current[key]) : value }));
@@ -58,7 +58,6 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
   const [originalPreviewHeld, setOriginalPreviewHeld] = useState(false);
   const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false });
   const [cursor, setCursor] = useState({ visible: false, x: 0, y: 0, size: 0 });
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("aaa-censorship-sidebar-collapsed") === "true");
   const history = useRef([]);
   const redoHistory = useRef([]);
   const stickerEmojiGridRef = useRef(null);
@@ -173,7 +172,7 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
       else if (matchesInputShortcut(event, shortcuts.brushEraserToggle)) { event.preventDefault(); closeQuickSelection(); setAreaToolActive(false); setStickerToolActive(false); setMode(mode === "brush" ? "eraser" : "brush"); }
       else if (matchesInputShortcut(event, shortcuts.methodCycle)) { event.preventDefault(); setAreaToolActive(false); setStickerToolActive(false); setTool(tool === "solid" ? "blur" : tool === "blur" ? "mosaic" : "solid"); }
       else if (matchesInputShortcut(event, shortcuts.shapeToggle)) { event.preventDefault(); toggleShape(); }
-      else if (embedded && matchesInputShortcut(event, shortcuts.sidebarToggle)) { event.preventDefault(); setSidebarCollapsed((current) => !current); }
+      else if (embedded && matchesInputShortcut(event, shortcuts.sidebarToggle)) { event.preventDefault(); onToggleSidebar(); }
       else if (matchesInputShortcut(event, shortcuts.undo)) { event.preventDefault(); undo(); }
       else if (matchesInputShortcut(event, shortcuts.redo)) { event.preventDefault(); redo(); }
       else adjustByShortcut(event);
@@ -219,13 +218,6 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
     return () => { for (const [type, handler] of listeners) area.removeEventListener(type, handler, true); };
   }, []);
   useEffect(() => { const canvas = canvasRef.current; if (!canvas || !fittedSize.width) return; canvas.style.width = `${fittedSize.width * zoom / 100}px`; canvas.style.height = `${fittedSize.height * zoom / 100}px`; }, [zoom, fittedSize]);
-  useEffect(() => {
-    if (!embedded) return undefined;
-    const workspace = canvasRef.current?.closest(".censorship-workspace");
-    workspace?.classList.toggle("sidebar-collapsed", sidebarCollapsed);
-    localStorage.setItem("aaa-censorship-sidebar-collapsed", String(sidebarCollapsed));
-    return () => workspace?.classList.remove("sidebar-collapsed");
-  }, [embedded, sidebarCollapsed]);
   useEffect(() => {
     if (!brushSettingsOpen && !methodMenuOpen && !stickerMenuOpen) return undefined;
     const closeOnOutsidePointer = (event) => {
@@ -1182,5 +1174,5 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
     </div>
   </section>;
   const deleteStickerModal = deleteStickerTarget && <DeleteConfirmModal title="스티커 삭제" target={deleteStickerTarget.name} busy={stickerDeleting} onClose={() => setDeleteStickerTarget(null)} onConfirm={removeCustomSticker} />;
-  return embedded ? <><button className="outline-button editor-icon-button censorship-sidebar-toggle" aria-label={sidebarCollapsed ? "에셋 목록 열기" : "에셋 목록 숨기기"} data-tooltip={sidebarCollapsed ? "목록 열기" : "목록 숨기기"} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>{editor}{deleteStickerModal}</> : <><div className="editor-backdrop">{editor}</div>{deleteStickerModal}</>;
+  return embedded ? <>{editor}{deleteStickerModal}</> : <><div className="editor-backdrop">{editor}</div>{deleteStickerModal}</>;
 }

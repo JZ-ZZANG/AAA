@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, FolderArchive, Info, Keyboard, Palette, Plus, ShieldCheck, Star, Trash2, Upload } from "lucide-react";
-import { DeleteConfirmModal, ShortcutInput } from "../components/Shell";
+import { DeleteConfirmModal, ShortcutInput, projectTabs } from "../components/Shell";
 import { ModelTargetsField } from "../features/censorship/ModelTargetsField";
 import { DEFAULT_CENSORSHIP } from "../features/censorship/settings";
 import { publishCustomStickers } from "../features/stickers/custom-stickers";
 import { DEFAULT_STICKERS, normalizedStickerFavoriteIds, publishStickerFavoriteIds } from "../features/stickers/favorites";
 import { TWEMOJI_CATEGORIES, categorizedTwemojiIds, twemojiCharacter, twemojiSticker } from "../features/stickers/twemoji-library";
-import { DEFAULT_SHORTCUTS, DEFAULT_CENSOR_SHORTCUTS } from "../preferences/shortcuts";
+import { DEFAULT_SHORTCUTS, DEFAULT_CENSOR_SHORTCUTS, pageShortcuts } from "../preferences/shortcuts";
 import { writeStoredPreferences } from "../preferences/storage";
+import { FONT_OPTIONS, PROMPT_FONT_SIZES, UI_SCALES } from "../preferences/app-preferences";
 import discordBlurpleIcon from "../assets/brands/Discord-Symbol-Blurple.svg";
 import discordWhiteIcon from "../assets/brands/Discord-Symbol-White.svg";
 import githubBlackIcon from "../assets/brands/GitHub_Invertocat_Black.svg";
@@ -56,10 +57,14 @@ function mergeRestoredPreferences(current, incoming) {
   const source = incoming && typeof incoming === "object" && !Array.isArray(incoming) ? incoming : {};
   const next = { ...current };
   if (["system", "light", "dark"].includes(source.theme)) next.theme = source.theme;
+  if (FONT_OPTIONS.some(({ id }) => id === source.fontFamily)) next.fontFamily = source.fontFamily;
+  if (UI_SCALES.includes(source.uiScale)) next.uiScale = source.uiScale;
+  if (PROMPT_FONT_SIZES.includes(source.promptFontSize)) next.promptFontSize = source.promptFontSize;
+  if (projectTabs.some(({ id }) => id === source.projectStartPage)) next.projectStartPage = source.projectStartPage;
   if ([3, 4, 5].includes(source.columns)) next.columns = source.columns;
   if (["square", "portrait", "landscape"].includes(source.ratio)) next.ratio = source.ratio;
   const restoreShortcuts = (defaults, saved, currentValues) => Object.fromEntries(Object.keys(defaults).map((key) => [key, typeof saved?.[key] === "string" ? saved[key] : currentValues?.[key] ?? defaults[key]]));
-  next.shortcuts = restoreShortcuts(DEFAULT_SHORTCUTS, source.shortcuts, current.shortcuts);
+  next.shortcuts = pageShortcuts(source.shortcuts, current.shortcuts);
   next.censorShortcuts = restoreShortcuts(DEFAULT_CENSOR_SHORTCUTS, source.censorShortcuts, current.censorShortcuts);
   const censorship = { ...current.censorship };
   for (const [key, defaultValue] of Object.entries(DEFAULT_CENSORSHIP)) {
@@ -77,6 +82,35 @@ function mergeRestoredPreferences(current, incoming) {
     favoriteEmojiIds: Array.isArray(source.stickers?.favoriteEmojiIds) ? normalizedStickerFavoriteIds(source.stickers.favoriteEmojiIds) : normalizedStickerFavoriteIds(current.stickers?.favoriteEmojiIds)
   };
   return next;
+}
+
+function SizeSlider({ id, values, unit, value, onChange, defer = false }) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const current = draft ?? value;
+  return (
+    <div className="size-slider">
+      <input id={id} type="range" min={values[0]} max={values[values.length - 1]} step={values[1] - values[0]}
+        value={current} aria-valuetext={`${current}${unit}`}
+        onPointerDown={(event) => {
+          if (!defer || event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDraft(value);
+        }}
+        onChange={(event) => {
+          const next = event.currentTarget.valueAsNumber;
+          if (draft === null) onChange(next);
+          else setDraft(next);
+        }}
+        onPointerUp={(event) => {
+          if (draft === null) return;
+          setDraft(null);
+          onChange(event.currentTarget.valueAsNumber);
+        }}
+        onLostPointerCapture={() => setDraft(null)}
+      />
+      <output htmlFor={id}>{current}{unit}</output>
+    </div>
+  );
 }
 
 function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate, onInstallUpdate, onDataRestored }) {
@@ -250,7 +284,7 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
     onChange({ ...preferences, [scope]: next });
   };
 
-  const tabShortcuts = [["home", "홈"], ["work", "작품"], ["prompts", "프롬프트"], ["lorebook", "로어북"], ["situation", "시작 상황"], ["classification", "에셋 분류"], ["censorship", "에셋 검열"], ["export", "내보내기"], ["settings", "설정"]];
+  const tabShortcuts = [["home", "홈"], ["projects", "프로젝트"], ["tools", "제작 도구"], ["settings", "설정"]];
   const censorShortcuts = [["previous", "이전 이미지"], ["next", "다음 이미지"], ["manualToggle", "수동 확인 / 대기"], ["originalPreview", "원본 보기 (홀드)"], ["brushEraserToggle", "브러시 / 지우개"], ["methodCycle", "단색 / 블러 / 모자이크"], ["shapeToggle", "원형 / 사각형"], ["sidebarToggle", "사이드바 열기 / 닫기"], ["undo", "작업 취소"], ["redo", "다시 실행"], ["brushIncrease", "브러시 크기 증가"], ["brushDecrease", "브러시 크기 감소"], ["hardnessIncrease", "경도 증가"], ["hardnessDecrease", "경도 감소"], ["opacityIncrease", "불투명도 증가"], ["opacityDecrease", "불투명도 감소"], ["zoomIncrease", "화면 확대"], ["zoomDecrease", "화면 축소"]];
 
   return <div className="modal-backdrop settings-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onBack()}>
@@ -264,6 +298,30 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
         <main className="app-settings-list">
           {activeTab === "general" && <>
             <section className="app-setting-section"><div><h2>테마</h2></div><div className="choice-buttons">{[["system", "시스템"], ["light", "라이트"], ["dark", "다크"]].map(([value, label]) => <button className={preferences.theme === value ? "active" : ""} key={value} onClick={() => onChange({ ...preferences, theme: value })}>{label}</button>)}</div></section>
+            <section className="app-setting-section">
+              <h2><label htmlFor="ui-scale">UI 배율</label></h2>
+              <SizeSlider id="ui-scale" values={UI_SCALES} unit="%" value={preferences.uiScale} defer
+                onChange={(uiScale) => onChange({ ...preferences, uiScale })} />
+            </section>
+            <section className="app-setting-section">
+              <h2><label htmlFor="app-font">기본 글꼴</label></h2>
+              <select id="app-font" value={preferences.fontFamily}
+                onChange={(event) => onChange({ ...preferences, fontFamily: event.target.value })}>
+                {FONT_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </section>
+            <section className="app-setting-section">
+              <h2><label htmlFor="prompt-font-size">프롬프트 본문 글자 크기</label></h2>
+              <SizeSlider id="prompt-font-size" values={PROMPT_FONT_SIZES} unit="px" value={preferences.promptFontSize}
+                onChange={(promptFontSize) => onChange({ ...preferences, promptFontSize })} />
+            </section>
+            <section className="app-setting-section">
+              <h2><label htmlFor="project-start-page">프로젝트 시작 페이지</label></h2>
+              <select id="project-start-page" value={preferences.projectStartPage}
+                onChange={(event) => onChange({ ...preferences, projectStartPage: event.target.value })}>
+                {projectTabs.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </section>
           </>}
 
           {activeTab === "censorship" && <>
@@ -302,7 +360,7 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
           </>}
 
           {activeTab === "shortcuts" && <>
-            <section className="app-setting-section shortcut-section"><div><h2>탭 이동</h2></div><div className="shortcut-group"><div className="shortcut-grid">{tabShortcuts.map(([key, label]) => <div className="shortcut-row" key={key}><span>{label}</span><ShortcutInput ariaLabel={`${label} 단축키`} value={preferences.shortcuts[key]} onChange={(value) => setShortcut("shortcuts", key, value)} /></div>)}</div></div></section>
+            <section className="app-setting-section shortcut-section"><div><h2>페이지 이동</h2></div><div className="shortcut-group"><div className="shortcut-grid">{tabShortcuts.map(([key, label]) => <div className="shortcut-row" key={key}><span>{label}</span><ShortcutInput ariaLabel={`${label} 단축키`} value={preferences.shortcuts[key]} onChange={(value) => setShortcut("shortcuts", key, value)} /></div>)}</div></div></section>
             <section className="app-setting-section shortcut-section"><div><h2>에셋 검열</h2></div><div className="shortcut-group"><div className="shortcut-grid censorship-shortcut-grid">
               {censorShortcuts.map(([key, label]) => <div className="shortcut-row" key={key}><span>{label}</span><ShortcutInput ariaLabel={`${label} 단축키`} allowWheel value={preferences.censorShortcuts[key]} onChange={(value) => setShortcut("censorShortcuts", key, value)} /></div>)}
               <div className="shortcut-row"><span>영역 그리기</span><input className="fixed-shortcut-input" aria-label="영역 그리기 고정 단축키" readOnly tabIndex={-1} value="Ctrl+드래그" /></div>

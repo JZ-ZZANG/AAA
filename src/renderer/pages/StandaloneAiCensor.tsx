@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { FolderOpen, Images, Palette, Play } from "lucide-react";
-import { ProjectTitlebarNav } from "../components/Shell";
 import { ModelTargetsField } from "../features/censorship/ModelTargetsField";
 import { DEFAULT_CENSORSHIP, savedCensorshipSettings } from "../features/censorship/settings";
 import { EXTENSIONS, ORIGINAL_EXTENSION } from "../shared/image-formats";
@@ -21,7 +20,7 @@ function progressPercent(progress) {
   return 65 + Math.round(35 * ratio);
 }
 
-function StandaloneAiCensor({ onBack }) {
+function StandaloneAiCensor({ running, setRunning }) {
   const [files, setFiles] = useState([]);
   const [sourceLabel, setSourceLabel] = useState("");
   const [outputPath, setOutputPath] = useState("");
@@ -30,7 +29,6 @@ function StandaloneAiCensor({ onBack }) {
   const [settings, setSettings] = useState(() => ({ ...DEFAULT_CENSORSHIP, ...savedCensorshipSettings() }));
   const [runtimeAvailable, setRuntimeAvailable] = useState(false);
   const [runtimeLoading, setRuntimeLoading] = useState(true);
-  const [running, setRunning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
@@ -100,8 +98,7 @@ function StandaloneAiCensor({ onBack }) {
     catch (reason) { setError(reason.message); setCancelling(false); }
   };
 
-  return <>
-    <ProjectTitlebarNav project={null} tab="standalone-ai" onHome={() => { if (!running) onBack(); }} contextLabel="에셋 AI 검열" />
+  return (
     <main className="page standalone-ai-page">
       <div className="standalone-ai-content">
         <section className="standalone-ai-card">
@@ -140,7 +137,7 @@ function StandaloneAiCensor({ onBack }) {
       </div>
       <footer className="standalone-ai-footer">{running ? <button className="danger-button" disabled={cancelling} onClick={cancel}>{cancelling ? "취소 중" : "작업 취소"}</button> : <button className="primary-button button-with-icon" disabled={!runtimeAvailable || !files.length || !outputPath} onClick={start}><Play size={16} />AI 검열 시작</button>}</footer>
     </main>
-  </>;
+  );
 }
 
 export { StandaloneAiCensor };
