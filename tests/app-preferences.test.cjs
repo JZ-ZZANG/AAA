@@ -25,6 +25,9 @@ test("기존 앱 설정을 읽고 누락된 기본값을 채운 뒤 같은 키�
   const { readStickerFavoriteIds } = await importRendererModule("features/stickers/favorites.ts");
   const preferences = loadAppPreferences();
   assert.equal(preferences.theme, "dark");
+  assert.equal(preferences.fontFamily, "pretendard");
+  assert.equal(preferences.uiScale, 100);
+  assert.equal(preferences.promptFontSize, 14);
   assert.equal(preferences.shortcuts.home, "Ctrl+H");
   assert.equal(preferences.shortcuts.settings, "F12");
   assert.equal(preferences.censorship.confidence, 50);
@@ -32,8 +35,15 @@ test("기존 앱 설정을 읽고 누락된 기본값을 채운 뒤 같은 키�
   assert.equal(savedShortcuts().home, preferences.shortcuts.home);
   assert.deepEqual(readStickerFavoriteIds(), ["1f600"]);
 
-  writeStoredPreferences({ ...preferences, theme: "light" });
+  writeStoredPreferences({ ...preferences, theme: "light", fontFamily: "malgun", uiScale: 125, promptFontSize: 24 });
   assert.equal(JSON.parse(stored.get("aaa-preferences")).theme, "light");
+  assert.equal(loadAppPreferences().fontFamily, "malgun");
+  assert.equal(loadAppPreferences().uiScale, 125);
+  assert.equal(loadAppPreferences().promptFontSize, 24);
+  writeStoredPreferences({ ...preferences, fontFamily: "unknown", uiScale: 0, promptFontSize: 999 });
+  assert.equal(loadAppPreferences().uiScale, 100);
+  assert.equal(loadAppPreferences().promptFontSize, 14);
+  assert.equal(loadAppPreferences().fontFamily, "pretendard");
   stored.set("aaa-preferences", "{");
   assert.equal(loadAppPreferences().theme, "system");
   assert.equal(savedShortcuts().home, "F1");

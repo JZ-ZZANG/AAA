@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { LayoutGrid, PanelLeftClose, PanelLeftOpen, RectangleHorizontal, RectangleVertical, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
+import { LayoutGrid, RectangleHorizontal, RectangleVertical, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
 import { DeleteConfirmModal } from "../components/Shell";
 import { AssetSettings } from "../features/classification/AssetSettings";
 import { classificationProjectAreas, classificationRulesForSelection, combinations } from "../features/classification/layout";
 import { classificationPathRules } from "../features/classification/path-rule-editor";
 
-function Classification({ project, layout, onLayoutChange, onSaved }) {
+function Classification({ project, sidebarCollapsed, layout, onLayoutChange, onSaved }) {
   const [selectedValues, setSelections] = useState<Record<string, string>>({});
   const selections = useMemo(() => Object.fromEntries(project.tags.map((tag) => [
     tag.id, tag.values.some((value) => value.id === selectedValues[tag.id]) ? selectedValues[tag.id] : tag.values[0]?.id || ""
@@ -33,7 +33,6 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
   const [deleting, setDeleting] = useState(false);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("aaa-classification-sidebar-collapsed") === "true");
   const cards = useMemo(() => activeRules.flatMap((rule) => {
     const cardTags = rule.tags.filter((tag) => cardTagIds.includes(tag.id));
     const filterSelections = Object.fromEntries(rule.tags
@@ -70,10 +69,6 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
     const next = layout.ratio === "square" ? "portrait" : layout.ratio === "portrait" ? "landscape" : "square";
     onLayoutChange({ ...layout, ratio: next });
   }
-
-  useEffect(() => {
-    localStorage.setItem("aaa-classification-sidebar-collapsed", String(sidebarCollapsed));
-  }, [sidebarCollapsed]);
 
   useEffect(() => {
     if (!boardReady) return;
@@ -119,18 +114,12 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
   }
 
   return <><div className={`asset-board ${sidebarCollapsed ? "sidebar-collapsed" : "with-sidebar"}`} style={{ "--board-columns": layout.columns, "--asset-ratio": layout.ratio === "portrait" ? "832 / 1216" : layout.ratio === "landscape" ? "1216 / 832" : "1 / 1" } as React.CSSProperties}>
-    <button
-      type="button"
-      className="outline-button editor-icon-button censorship-sidebar-toggle"
-      aria-label={sidebarCollapsed ? "에셋 목록 열기" : "에셋 목록 숨기기"}
-      aria-controls="classification-sidebar"
-      aria-expanded={!sidebarCollapsed}
-      data-tooltip={sidebarCollapsed ? "목록 열기" : "목록 숨기기"}
-      onClick={() => setSidebarCollapsed((current) => !current)}
-    >
-      {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
-    </button>
-    <aside className="board-sidebar" id="classification-sidebar"><div className="sidebar-layout-controls"><button aria-label={`${layout.columns}단`} data-tooltip={`${layout.columns}단`} onClick={cycleColumns}><LayoutGrid size={17} /><span>{layout.columns}</span></button><button aria-label={ratioLabels[layout.ratio]} data-tooltip={ratioLabels[layout.ratio]} onClick={cycleRatio}>{layout.ratio === "landscape" ? <RectangleHorizontal size={19} /> : layout.ratio === "portrait" ? <RectangleVertical size={19} /> : <Square size={17} />}</button><button aria-label="설정" data-tooltip="설정" onClick={() => setViewSettingsOpen(true)}><SettingsIcon size={17} /></button></div>{sidebarTags.length > 0 && <div className="sidebar-option-list"><strong>{sidebarTags.map((tag) => tag.name).join(" · ")}</strong>{sidebarOptions.map((option) => { const active = Object.entries(option.selections).every(([tagId, valueId]) => selections[tagId] === valueId); return <button className={active ? "active" : ""} key={Object.values(option.selections).join(":")} onClick={() => setSelections({ ...selections, ...option.selections })}><SelectionCaption tags={sidebarTags} selections={option.selections} /></button>; })}</div>}</aside>
+    <aside className="board-sidebar" id="classification-sidebar">
+      <div className="asset-sidebar-heading">
+        <strong>에셋 분류</strong>
+        <div className="sidebar-layout-controls"><button aria-label={`${layout.columns}단`} data-tooltip={`${layout.columns}단`} onClick={cycleColumns}><LayoutGrid size={17} /><span>{layout.columns}</span></button><button aria-label={ratioLabels[layout.ratio]} data-tooltip={ratioLabels[layout.ratio]} onClick={cycleRatio}>{layout.ratio === "landscape" ? <RectangleHorizontal size={19} /> : layout.ratio === "portrait" ? <RectangleVertical size={19} /> : <Square size={17} />}</button><button aria-label="설정" data-tooltip="설정" onClick={() => setViewSettingsOpen(true)}><SettingsIcon size={17} /></button></div>
+      </div>
+      {sidebarTags.length > 0 && <div className="sidebar-option-list"><strong>{sidebarTags.map((tag) => tag.name).join(" · ")}</strong>{sidebarOptions.map((option) => { const active = Object.entries(option.selections).every(([tagId, valueId]) => selections[tagId] === valueId); return <button className={active ? "active" : ""} key={Object.values(option.selections).join(":")} onClick={() => setSelections({ ...selections, ...option.selections })}><SelectionCaption tags={sidebarTags} selections={option.selections} /></button>; })}</div>}</aside>
     <section className="board-content">
       {topbarTags.length > 0 && <div className="board-filters">
         {topbarTags.map((tag) => <div className="filter-group" key={tag.id}><strong>{tag.name}</strong><div>{tag.values.map((value) => <button className={selections[tag.id] === value.id ? "active" : ""} key={value.id} onClick={() => setSelections({ ...selections, [tag.id]: value.id })}><ValueCaption value={value} /></button>)}</div></div>)}
@@ -165,7 +154,9 @@ function Classification({ project, layout, onLayoutChange, onSaved }) {
     if (!settingsBusy && event.target === event.currentTarget) setViewSettingsOpen(false);
   }}><section className="modal asset-settings-modal" inert={settingsBusy}>
     <div className="modal-heading"><h2>설정</h2><button className="modal-close icon-button" aria-label="닫기" onClick={() => setViewSettingsOpen(false)}><X size={18} /></button></div>
-    <AssetSettings project={project} onSaved={onSaved} layout={layout} onLayoutChange={onLayoutChange} onAssetsChanged={refreshInventory} onBusyChange={setSettingsBusy} />
+    <div className="asset-settings-body">
+      <AssetSettings project={project} onSaved={onSaved} layout={layout} onLayoutChange={onLayoutChange} onAssetsChanged={refreshInventory} onBusyChange={setSettingsBusy} />
+    </div>
   </section></div>}{deleteTarget && <DeleteConfirmModal title="이미지 삭제" target={deleteTarget.relativePath} busy={deleting} onClose={() => setDeleteTarget(null)} onConfirm={deleteAsset} />}</>;
 }
 

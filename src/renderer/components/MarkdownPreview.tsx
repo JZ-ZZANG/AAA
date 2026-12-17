@@ -66,7 +66,7 @@ function MarkdownImage({ source, alt, title, basePath }) {
 }
 
 function renderInline(value, keyPrefix, basePath) {
-  const pattern = /(!\[[^\]]*\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)]+\)|\*[^*\n]+\*|_[^_\n]+_)/g;
+  const pattern = /(!\[[^\]]*\]\([^)]+\)|`[^`]+`|\*{3}[^*]+\*{3}|___[^_]+___|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)]+\)|\*[^*\n]+\*|_[^_\n]+_)/g;
   const nodes = [];
   let cursor = 0;
   for (const match of value.matchAll(pattern)) {
@@ -77,6 +77,7 @@ function renderInline(value, keyPrefix, basePath) {
       const image = /^!\[([^\]]*)\]\((?:<([^>]+)>|(\S+?))(?:\s+["']([^"']*)["'])?\)$/.exec(token);
       nodes.push(image ? <MarkdownImage key={key} source={image[2] || image[3]} alt={image[1]} title={image[4]} basePath={basePath} /> : token);
     } else if (token.startsWith("`")) nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
+    else if (token.startsWith("***") || token.startsWith("___")) nodes.push(<strong key={key}><em>{token.slice(3, -3)}</em></strong>);
     else if (token.startsWith("**") || token.startsWith("__")) nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
     else if (token.startsWith("~~")) nodes.push(<del key={key}>{token.slice(2, -2)}</del>);
     else if (token.startsWith("[")) {

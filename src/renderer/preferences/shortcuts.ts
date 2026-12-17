@@ -2,13 +2,8 @@ import { readStoredPreferences } from "./storage";
 
 export const DEFAULT_SHORTCUTS = {
   home: "F1",
-  work: "F3",
-  prompts: "F4",
-  lorebook: "F5",
-  situation: "F6",
-  classification: "F7",
-  censorship: "F8",
-  export: "F9",
+  projects: "F2",
+  tools: "F3",
   settings: "F12"
 };
 export const DEFAULT_CENSOR_SHORTCUTS = { previous: "Z", manualToggle: "X", next: "C", originalPreview: "Q", brushEraserToggle: "A", methodCycle: "S", shapeToggle: "D", sidebarToggle: "/", undo: "Ctrl+Z", redo: "Ctrl+Y", brushIncrease: "WheelUp", brushDecrease: "WheelDown", hardnessIncrease: "Ctrl+WheelUp", hardnessDecrease: "Ctrl+WheelDown", opacityIncrease: "Shift+WheelUp", opacityDecrease: "Shift+WheelDown", zoomIncrease: "Alt+WheelUp", zoomDecrease: "Alt+WheelDown" };
@@ -19,7 +14,28 @@ export function shortcutFromEvent(event) {
 }
 
 export function matchesShortcut(event, shortcut) { return shortcutFromEvent(event).toLowerCase() === shortcut.toLowerCase(); }
-export function savedShortcuts() { try { return { ...DEFAULT_SHORTCUTS, ...readStoredPreferences().shortcuts }; } catch { return DEFAULT_SHORTCUTS; } }
+export function pageShortcuts(saved, defaults = DEFAULT_SHORTCUTS) {
+  const keys = Object.keys(DEFAULT_SHORTCUTS);
+  const result = { ...defaults };
+  const used = new Set<string>();
+  for (const key of keys) {
+    const value = saved?.[key];
+    if (typeof value === "string" && value && !used.has(value.toLowerCase())) {
+      result[key] = value;
+      used.add(value.toLowerCase());
+    } else {
+      result[key] = "";
+    }
+  }
+  for (const key of keys) {
+    if (result[key]) continue;
+    const candidates = [defaults[key], ...Object.values(DEFAULT_SHORTCUTS)];
+    result[key] = candidates.find((value) => !used.has(value.toLowerCase()))!;
+    used.add(result[key].toLowerCase());
+  }
+  return result;
+}
+export function savedShortcuts() { try { return pageShortcuts(readStoredPreferences().shortcuts); } catch { return DEFAULT_SHORTCUTS; } }
 export function savedCensorShortcuts() { try { return { ...DEFAULT_CENSOR_SHORTCUTS, ...readStoredPreferences().censorShortcuts }; } catch { return DEFAULT_CENSOR_SHORTCUTS; } }
 
 export function wheelShortcutFromEvent(event) {

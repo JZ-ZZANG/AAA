@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { Clock3, Copy, ImagePlus, Layers3, Save, Trash2 } from "lucide-react";
-import { ProjectTitlebarNav } from "../components/Shell";
 
 const makeTrack = () => ({ id: crypto.randomUUID(), frames: [] });
 const makeFrame = (path) => ({ id: crypto.randomUUID(), path, duration: 500 });
@@ -37,7 +36,7 @@ function LocalImage({ path, alt }) {
   return source ? <img src={source} alt={alt} /> : null;
 }
 
-function GifMaker({ onBack }) {
+function GifMaker() {
   const [tracks, setTracks] = useState(() => [makeTrack()]);
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -197,7 +196,6 @@ function GifMaker({ onBack }) {
   }
 
   return <>
-    <ProjectTitlebarNav project={null} tab="gif-maker" onHome={onBack} contextLabel="움짤 생성" />
     <main className="page gif-maker-page">
       <header className="gif-maker-heading">
         <h1>움짤 생성</h1>

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("aaa", {
   chooseDirectory: () => ipcRenderer.invoke("dialog:choose-directory"),
@@ -202,6 +202,9 @@ contextBridge.exposeInMainWorld("aaa", {
     deleteSlot: (projectId, id) => ipcRenderer.invoke("works:delete-slot", projectId, id)
   },
   window: {
+    setUiScale: (percent: number) => {
+      if (Number.isFinite(percent) && percent >= 80 && percent <= 125) webFrame.setZoomFactor(percent / 100);
+    },
     minimize: () => ipcRenderer.send("window:minimize"),
     toggleMaximize: () => ipcRenderer.send("window:toggle-maximize"),
     close: () => ipcRenderer.send("window:close"),

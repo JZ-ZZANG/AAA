@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { Settings as SettingsIcon } from "lucide-react";
-import { WindowControls, Modal, DeleteConfirmModal, ProjectTitlebarNav } from "./components/Shell";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ActivityBar, Modal, DeleteConfirmModal, ToolList, projectTabs, useWorkspaceTabs } from "./components/Shell";
 import { flushCensorEdits } from "./features/censorship/edit-flushers";
 import { withProjectCensorshipDefaults } from "./features/censorship/settings";
-import { Home } from "./pages/Home";
+import { Home, ProjectList } from "./pages/Home";
 import { AppSettings } from "./pages/AppSettings";
 import { ProjectPage } from "./pages/ProjectPage";
 import { TemplateSettings } from "./pages/TemplateSettings";
@@ -16,19 +15,30 @@ import { writeStoredPreferences } from "./preferences/storage";
 export default function App() {
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState(null);
+  const [overview, setOverview] = useState("home");
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showTemplates, setShowTemplates] = useState(false);
+  const [tool, setTool] = useState<string | null>(null);
   const [globalDataVersion, setGlobalDataVersion] = useState(0);
-  const [showGifMaker, setShowGifMaker] = useState(false);
-  const [showStandaloneAi, setShowStandaloneAi] = useState(false);
+  const [aiRunning, setAiRunning] = useState(false);
+  const { projectWorkspace, templateWorkspace } = useWorkspaceTabs();
+  const navigationId = useRef(0);
   const [deleteProject, setDeleteProject] = useState(null);
   const [deleteProjectName, setDeleteProjectName] = useState("");
   const [updateState, setUpdateState] = useState({ status: "checking", currentVersion: "", latestVersion: "", percent: 0, message: "" });
   const [aiRuntimeSetup, setAiRuntimeSetup] = useState(null);
   const closing = useRef(false);
   const [preferences, setPreferences] = useState(loadAppPreferences);
+
+  useLayoutEffect(() => {
+    window.aaa.window.setUiScale(preferences.uiScale);
+  }, [preferences.uiScale]);
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.font = preferences.fontFamily;
+    document.documentElement.style.setProperty("--prompt-font-size", `${preferences.promptFontSize}px`);
+  }, [preferences.fontFamily, preferences.promptFontSize]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -78,31 +88,67 @@ export default function App() {
   }), []);
   useEffect(() => {
     const listener = (event) => {
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) return;
+      if (event.defaultPrevented || event.repeat) return;
+      if (!/^F\d+$/.test(event.key) && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName))) return;
       if (matchesShortcut(event, preferences.shortcuts.settings)) {
         event.preventDefault();
         setShowSettings((current) => !current);
         return;
       }
-      if (!project && matchesShortcut(event, preferences.shortcuts.home)) {
+      const destination = ["home", "projects", "tools"].find((key) => matchesShortcut(event, preferences.shortcuts[key]));
+      if (destination && !aiRunning) {
         event.preventDefault();
         setShowSettings(false);
-        setShowTemplates(false);
-        setShowGifMaker(false);
-        setShowStandaloneAi(false);
+        navigate({ destination });
       }
     };
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, [project, preferences.shortcuts.home, preferences.shortcuts.settings]);
+  }, [project, aiRunning, preferences.shortcuts]);
   useEffect(() => { setDeleteProjectName(""); }, [deleteProject]);
-  async function openProject(id) {
-    setProject(withProjectCensorshipDefaults(await window.aaa.projects.get(id)));
+  function enterProject(nextProject) {
+    const opened = withProjectCensorshipDefaults(nextProject);
+    const startPage = projectTabs.find(({ id }) => id === preferences.projectStartPage &&
+      (id !== "censorship" || opened.censorshipConfig.enabled));
+    setTool(null);
+    projectWorkspace.setTab(startPage?.id ?? "work");
+    setProject(opened);
+  }
+
+  async function navigate({ projectId = "", toolId = "", destination = "home" } = {}) {
+    if (aiRunning) return;
+    const request = ++navigationId.current;
+    try {
+      if (project) await flushCensorEdits();
+      if (request !== navigationId.current) return;
+      if (projectId) {
+        const nextProject = await window.aaa.projects.get(projectId);
+        if (request !== navigationId.current) return;
+        if (!nextProject) {
+          await loadProjects();
+          return;
+        }
+        enterProject(nextProject);
+      } else if (toolId) {
+        setProject(null);
+        templateWorkspace.setTab("prompts");
+        setTool(toolId);
+      } else {
+        setOverview(destination);
+        setTool(null);
+        setProject(null);
+        await loadProjects();
+      }
+    } catch (error) {
+      if (request === navigationId.current) alert(error.message);
+    }
   }
 
   function updateProject(saved) {
     setProject((current) => current?.id === saved.id ? withProjectCensorshipDefaults({ ...current, ...saved }) : current);
-    setProjects((current) => current.map((item) => item.id === saved.id ? { ...item, name: saved.name, updatedAt: saved.updatedAt } : item));
+    setProjects((current) => current
+      .map((item) => item.id === saved.id ? { ...item, name: saved.name, updatedAt: saved.updatedAt } : item)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)));
   }
 
   function updateClassificationLayout(projectId, layout) {
@@ -123,19 +169,19 @@ export default function App() {
   }
 
   let page;
-  if (showStandaloneAi) {
-    page = <StandaloneAiCensor onBack={() => setShowStandaloneAi(false)} />;
-  } else if (showGifMaker) {
-    page = <GifMaker onBack={() => setShowGifMaker(false)} />;
-  } else if (showTemplates) {
-    page = <TemplateSettings key={globalDataVersion} onBack={() => setShowTemplates(false)} />;
+  if (tool === "ai") {
+    page = <StandaloneAiCensor running={aiRunning} setRunning={setAiRunning} />;
+  } else if (tool === "gif") {
+    page = <GifMaker />;
+  } else if (tool === "templates") {
+    page = <TemplateSettings key={globalDataVersion} workspace={templateWorkspace} />;
   } else if (project) {
     const classificationArea = preferences.classificationAreas?.[project.id] || {};
     page = (
       <ProjectPage
+        key={project.id}
         project={project}
-        suspended={showSettings}
-        onBack={() => { setProject(null); loadProjects(); }}
+        workspace={projectWorkspace}
         onProjectChanged={updateProject}
         classificationLayout={{
           columns: preferences.columns,
@@ -146,37 +192,36 @@ export default function App() {
         onClassificationLayoutChange={(layout) => updateClassificationLayout(project.id, layout)}
       />
     );
-  } else {
+  } else if (overview === "tools") {
+    page = <ToolList onTool={(toolId) => navigate({ toolId })} />;
+  } else if (overview === "projects") {
     page = (
-      <Home
+      <ProjectList
         projects={projects}
         loading={loading}
         onCreate={() => setModal(true)}
-        onOpen={openProject}
+        onOpen={(projectId) => navigate({ projectId })}
         onDelete={setDeleteProject}
-        onTemplates={() => setShowTemplates(true)}
-        onGifMaker={() => setShowGifMaker(true)}
-        onStandaloneAi={() => setShowStandaloneAi(true)}
       />
     );
+  } else {
+    page = <Home projects={projects} loading={loading} onCreate={() => setModal(true)} onOpen={(projectId) => navigate({ projectId })} />;
   }
 
   const updateBlocking = ["downloading", "installing"].includes(updateState.status);
   return (
     <div className="app">
-      <div className="window-drag-region" />
-      <WindowControls />
-      <button
-        className={`global-settings-titlebar ${showSettings ? "active" : ""}`}
-        aria-label="설정"
-        title="설정"
-        onClick={() => setShowSettings(true)}
-      >
-        <SettingsIcon size={18} />
-      </button>
-      {!project && !showTemplates && !showGifMaker && !showStandaloneAi && (
-        <ProjectTitlebarNav project={null} tab="home" homeActive onHome={() => {}} />
-      )}
+      <ActivityBar
+        project={project}
+        tool={tool}
+        workspace={project ? projectWorkspace : tool === "templates" ? templateWorkspace : null}
+        locked={aiRunning}
+        onHome={() => navigate()}
+        overview={project || tool ? null : overview}
+        onProjects={() => navigate({ destination: "projects" })}
+        onTools={() => navigate({ destination: "tools" })}
+        onSettings={() => setShowSettings(true)}
+      />
       {page}
       {showSettings && (
         <AppSettings
@@ -194,7 +239,8 @@ export default function App() {
           onClose={() => setModal(false)}
           onCreated={(created) => {
             setModal(false);
-            setProject(withProjectCensorshipDefaults(created));
+            enterProject(created);
+            loadProjects();
           }}
         />
       )}
