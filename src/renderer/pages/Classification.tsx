@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { LayoutGrid, RectangleHorizontal, RectangleVertical, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
+import { ChartPie, LayoutGrid, RectangleHorizontal, RectangleVertical, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
 import { DeleteConfirmModal } from "../components/Shell";
 import { AssetSettings } from "../features/classification/AssetSettings";
+import { Progress } from "../features/classification/Progress";
 import { classificationProjectAreas, classificationRulesForSelection, combinations } from "../features/classification/layout";
 import { classificationPathRules } from "../features/classification/path-rule-editor";
 
@@ -32,6 +33,7 @@ function Classification({ project, sidebarCollapsed, layout, onLayoutChange, onS
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
+  const [showProgressModal, setShowProgressModal] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const cards = useMemo(() => activeRules.flatMap((rule) => {
     const cardTags = rule.tags.filter((tag) => cardTagIds.includes(tag.id));
@@ -117,7 +119,12 @@ function Classification({ project, sidebarCollapsed, layout, onLayoutChange, onS
     <aside className="board-sidebar" id="classification-sidebar">
       <div className="asset-sidebar-heading">
         <strong>에셋 분류</strong>
-        <div className="sidebar-layout-controls"><button aria-label={`${layout.columns}단`} data-tooltip={`${layout.columns}단`} onClick={cycleColumns}><LayoutGrid size={17} /><span>{layout.columns}</span></button><button aria-label={ratioLabels[layout.ratio]} data-tooltip={ratioLabels[layout.ratio]} onClick={cycleRatio}>{layout.ratio === "landscape" ? <RectangleHorizontal size={19} /> : layout.ratio === "portrait" ? <RectangleVertical size={19} /> : <Square size={17} />}</button><button aria-label="설정" data-tooltip="설정" onClick={() => setViewSettingsOpen(true)}><SettingsIcon size={17} /></button></div>
+        <div className="sidebar-layout-controls">
+          <button aria-label={`${layout.columns}단`} data-tooltip={`${layout.columns}단`} onClick={cycleColumns}><LayoutGrid size={17} /><span>{layout.columns}</span></button>
+          <button aria-label={ratioLabels[layout.ratio]} data-tooltip={ratioLabels[layout.ratio]} onClick={cycleRatio}>{layout.ratio === "landscape" ? <RectangleHorizontal size={19} /> : layout.ratio === "portrait" ? <RectangleVertical size={19} /> : <Square size={17} />}</button>
+          <button aria-label="에셋 작업률 확인" data-tooltip="에셋 작업률 확인" disabled={!project.savePath} onClick={() => setShowProgressModal(true)}><ChartPie size={17} /></button>
+          <button aria-label="설정" data-tooltip="설정" onClick={() => setViewSettingsOpen(true)}><SettingsIcon size={17} /></button>
+        </div>
       </div>
       {sidebarTags.length > 0 && <div className="sidebar-option-list"><strong>{sidebarTags.map((tag) => tag.name).join(" · ")}</strong>{sidebarOptions.map((option) => { const active = Object.entries(option.selections).every(([tagId, valueId]) => selections[tagId] === valueId); return <button className={active ? "active" : ""} key={Object.values(option.selections).join(":")} onClick={() => setSelections({ ...selections, ...option.selections })}><SelectionCaption tags={sidebarTags} selections={option.selections} /></button>; })}</div>}</aside>
     <section className="board-content">
@@ -150,7 +157,14 @@ function Classification({ project, sidebarCollapsed, layout, onLayoutChange, onS
         </article>;
       })}</div>}
     </section>
-  </div>{viewSettingsOpen && <div className="modal-backdrop" onMouseDown={(event) => {
+  </div>
+  {showProgressModal && <div className="modal-backdrop progress-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowProgressModal(false)}>
+    <section className="modal progress-modal" role="dialog" aria-modal="true" aria-labelledby="asset-progress-title">
+      <div className="modal-heading"><h2 id="asset-progress-title">에셋 작업률</h2><button className="modal-close icon-button" aria-label="닫기" onClick={() => setShowProgressModal(false)}><X size={18} /></button></div>
+      <div className="progress-modal-content"><Progress project={project} refreshVersion={inventoryVersion} /></div>
+    </section>
+  </div>}
+  {viewSettingsOpen && <div className="modal-backdrop" onMouseDown={(event) => {
     if (!settingsBusy && event.target === event.currentTarget) setViewSettingsOpen(false);
   }}><section className="modal asset-settings-modal" inert={settingsBusy}>
     <div className="modal-heading"><h2>설정</h2><button className="modal-close icon-button" aria-label="닫기" onClick={() => setViewSettingsOpen(false)}><X size={18} /></button></div>

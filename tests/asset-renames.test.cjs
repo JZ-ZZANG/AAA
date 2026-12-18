@@ -30,8 +30,8 @@ function fixture(t) {
     }
   });
   const created = store.createProject({ name: "작품", savePath: root, censorshipConfig: { enabled: true, outputExtension: ".webp" } });
-  const originalDirectory = path.join(root, "origin_asset");
-  const cleanedDirectory = path.join(root, "cleaned_asset");
+  const originalDirectory = path.join(root, "asset_original");
+  const cleanedDirectory = path.join(root, "asset_censored");
   fs.mkdirSync(originalDirectory);
   fs.mkdirSync(cleanedDirectory);
   const previous = store.saveProject(projectWithValues(created, [["웃음", "01"], ["놀람", "02"]]));

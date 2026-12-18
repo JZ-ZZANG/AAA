@@ -6,6 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
 const { Store } = require("../electron-dist/store.cjs");
+const { createZip } = require("../electron-dist/project-archive.cjs");
 const { projectRoot, originAssetRoot, cleanedAssetRoot } = require("../electron-dist/project-paths.cjs");
 const { projectPathMatcher } = require("../electron-dist/asset-path-rules.cjs");
 
@@ -23,7 +24,9 @@ function fixture(t) {
     fs.rmSync(root, { recursive: true, force: true });
   });
   const handlers = new Map();
+  const openedFolders = [];
   const electron = {
+    shell: { openPath: async (folder) => { openedFolders.push(folder); return ""; } },
     app: {
       getPath: () => root,
       getVersion: () => "0.0.0",
@@ -54,7 +57,7 @@ function fixture(t) {
       };
     }
   }, { filename: preloadPath });
-  return { root, store, call, api, archive };
+  return { root, store, call, api, archive, openedFolders };
 }
 
 test("이름만으로 프로젝트를 생성하고 에셋 폴더 없이 프로젝트를 저장한다", async (t) => {
@@ -83,8 +86,30 @@ test("에셋 위치와 검열 형식을 지정하면 해당 폴더에 에셋 기
   assert.equal(saved.censorshipConfig.enabled, true);
   assert.equal(saved.censorshipConfig.outputExtension, "original");
   assert.equal(saved.tags[0].values[0].value, "Alice");
+  assert.deepEqual(fs.readdirSync(savePath).sort(), ["asset_censored", "asset_original", "title"]);
   assert.ok(fs.statSync(originAssetRoot(saved)).isDirectory());
   assert.ok(fs.statSync(cleanedAssetRoot(saved)).isDirectory());
+});
+
+test("버전 정보가 없는 ZIP을 복원하고 설정을 저장해도 기존 에셋 폴더를 유지한다", async (t) => {
+  const { root, call, archive } = fixture(t);
+  const archivePath = path.join(root, "legacy.zip");
+  const manifest = {
+    format: "aaa-project", version: 1,
+    project: { name: "기존", tags: [], pathTemplate: "", censorshipConfig: { enabled: true } },
+    assets: [{ relativePath: "A.png", originalPath: "files/origin/A.png", cleanedPath: "files/cleaned/A.png", reviewStatus: "manual" }]
+  };
+  fs.writeFileSync(archivePath, createZip([
+    { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest)) },
+    { name: "files/origin/A.png", data: Buffer.from("original") },
+    { name: "files/cleaned/A.png", data: Buffer.from("censored") }
+  ]));
+  const restored = await archive.restoreProjectArchive(archivePath, root);
+  const saved = await call("projects:save", { ...restored, assetFolderVersion: 2 });
+  assert.equal(saved.assetFolderVersion, 1);
+  assert.deepEqual(fs.readdirSync(saved.savePath).sort(), ["cleaned_asset", "origin_asset", "title"]);
+  assert.equal(fs.readFileSync(path.join(saved.savePath, "origin_asset", "A.png"), "utf8"), "original");
+  assert.equal(fs.readFileSync(path.join(saved.savePath, "cleaned_asset", "A.png"), "utf8"), "censored");
 });
 
 test("에셋 위치가 없으면 검열을 켜거나 작업 폴더를 에셋 위치로 사용하지 않는다", async (t) => {
@@ -147,20 +172,54 @@ test("빈 프로젝트 이름은 기존 이름과 작품 내용을 덮어쓰지 
   assert.equal(saved.introduction, "다른 소개");
 });
 
-test("에셋 활성화 전 등록한 타이틀 이미지는 활성화 후에도 유지된다", async (t) => {
-  const { root, store, call } = fixture(t);
+test("에셋 활성화 시 타이틀을 이동하고 추가 이미지와 ZIP 복원에도 title 폴더를 사용한다", async (t) => {
+  const { root, store, call, api, archive, openedFolders } = fixture(t);
   const project = await call("projects:create", { name: "작품" });
+  await api.works.openTitleFolder(project.id);
+  assert.deepEqual(openedFolders, [path.join(root, "projects", project.id, "title_images")]);
   const slot = store.createWorkTitleSlot(project.id);
   const sourcePath = path.join(root, "source.png");
   fs.writeFileSync(sourcePath, "title-image");
   const image = await call("works:add-image", { projectId: project.id, slotId: slot.id, sourcePath });
   assert.equal(image.savedPath, path.join(root, "projects", project.id, "title_images", "Title001.png"));
   assert.equal(fs.readFileSync(image.savedPath, "utf8"), "title-image");
-  await call("projects:save", { ...project, savePath: path.join(root, "assets") });
+  const saved = await call("projects:save", { ...project, savePath: path.join(root, "assets") });
+  const directory = path.join(saved.savePath, "title");
   const retained = store.listWorkTitleImages(project.id).find((item) => item.id === slot.id);
-  assert.equal(retained.savedPath, image.savedPath);
+  assert.equal(retained.savedPath, path.join(directory, "Title001.png"));
+  assert.equal(fs.existsSync(image.savedPath), false);
   assert.equal(fs.readFileSync(retained.savedPath, "utf8"), "title-image");
   assert.equal(fs.readFileSync(sourcePath, "utf8"), "title-image");
+  const second = store.createWorkTitleSlot(project.id);
+  const added = await api.works.addImage({ projectId: project.id, slotId: second.id, sourcePath });
+  assert.equal(added.savedPath, path.join(directory, "Title002.png"));
+  await api.works.openTitleFolder(project.id);
+  assert.equal(openedFolders.at(-1), directory);
+  const archivePath = path.join(root, "title.zip");
+  fs.writeFileSync(archivePath, await archive.buildProjectArchive(saved));
+  const restored = await archive.restoreProjectArchive(archivePath, root);
+  assert.deepEqual(store.listWorkTitleImages(restored.id).map((item) => item.savedPath),
+    ["Title001.png", "Title002.png"].map((file) => path.join(restored.savePath, "title", file)));
+});
+
+test("기존 타이틀과 목적지 파일이 충돌하면 먼저 복사한 파일을 정리하고 경로를 유지한다", async (t) => {
+  const { root, store, call } = fixture(t);
+  const project = await call("projects:create", { name: "기존 작품", savePath: root });
+  for (const name of ["Title001.png", "Title002.png"]) {
+    const file = path.join(root, name);
+    fs.writeFileSync(file, "original");
+    store.addWorkTitleImage(project.id, name, file);
+  }
+  const conflict = path.join(root, "title", "Title002.png");
+  fs.writeFileSync(conflict, "existing");
+  await assert.rejects(() => call("projects:save", { ...project, name: "변경" }), /같은 이름/);
+  assert.equal(fs.readFileSync(conflict, "utf8"), "existing");
+  assert.equal(fs.existsSync(path.join(root, "title", "Title001.png")), false);
+  assert.equal(store.getProject(project.id).name, project.name);
+  for (const item of store.listWorkTitleImages(project.id)) {
+    assert.equal(item.savedPath, path.join(root, item.sourceName));
+    assert.equal(fs.readFileSync(item.savedPath, "utf8"), "original");
+  }
 });
 
 test("저장 핸들러가 충돌을 검증하고 프리로드를 통해 기존 에셋 규칙을 계속 제공한다", async (t) => {
@@ -170,7 +229,7 @@ test("저장 핸들러가 충돌을 검증하고 프리로드를 통해 기존 �
   const tags = [{ id: "character", name: "캐릭터", values: [{ id: "alice", label: "앨리스", value: "Alice" }] }];
   const pathTemplate = "{tag:character}.{extension}";
   await api.projects.save({ ...project, savePath, tags, pathTemplate, censorshipConfig: { enabled: true } });
-  store.addAsset({ projectId: project.id, sourceName: "source.png", relativePath: "Alice.png", savedPath: path.join(savePath, "origin_asset", "Alice.png"), fileSize: 1, modifiedAt: 1 });
+  store.addAsset({ projectId: project.id, sourceName: "source.png", relativePath: "Alice.png", savedPath: path.join(savePath, "asset_original", "Alice.png"), fileSize: 1, modifiedAt: 1 });
   tags[0].values.push({ id: "other", label: "다른 값", value: "ALICE" });
   await assert.rejects(() => api.projects.save({ ...project, savePath, tags, pathTemplate }), /서로 다른 조합이 같은 경로/);
   store.db.prepare("UPDATE tag_values SET label = '', value = ? WHERE id = ?").run("앨리스=Alice", "alice");
@@ -225,6 +284,8 @@ test("구간별 저장 규칙으로 분류하고 여러 규칙과 구분선을 Z
   const archivePath = path.join(root, "project.zip");
   fs.writeFileSync(archivePath, await archive.buildProjectArchive(saved));
   const restored = await archive.restoreProjectArchive(archivePath, root);
+  assert.equal(restored.assetFolderVersion, 2);
+  assert.equal(fs.readFileSync(path.join(restored.savePath, "asset_original", result.relativePath), "utf8"), "image");
   const [category, regular, extra] = restored.tags;
   assert.deepEqual(category.groupBreaks, [2]);
   assert.equal(restored.pathTemplate, [`{group:${category.id}:1}/{tag:${regular.id}}.{extension}`, `{group:${category.id}:2}/{tag:${extra.id}}.{extension}`].join("\n"));

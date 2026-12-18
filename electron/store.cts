@@ -1,6 +1,7 @@
 const { DatabaseSync } = require("node:sqlite");
 const crypto = require("node:crypto");
 const { assetPathKey, restorePathTemplate } = require("./asset-path-rules.cjs");
+const { CURRENT_ASSET_FOLDER_VERSION } = require("./project-paths.cjs");
 
 function parseLorebookKeywords(value) {
   if (!value) return [];
@@ -22,6 +23,7 @@ class Store {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         save_path TEXT NOT NULL,
+        asset_folder_version INTEGER NOT NULL DEFAULT 1,
         external_tracking INTEGER NOT NULL DEFAULT 0,
         censorship_config TEXT NOT NULL DEFAULT '{}',
         created_at TEXT NOT NULL,
@@ -129,6 +131,10 @@ class Store {
         moves TEXT NOT NULL
       );
     `);
+    const projectColumns = this.db.prepare("PRAGMA table_info(projects)").all();
+    if (!projectColumns.some((column) => column.name === "asset_folder_version")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN asset_folder_version INTEGER NOT NULL DEFAULT 1");
+    }
     const tagColumns = this.db.prepare("PRAGMA table_info(tags)").all();
     if (!tagColumns.some((column) => column.name === "group_breaks")) this.db.exec("ALTER TABLE tags ADD COLUMN group_breaks TEXT NOT NULL DEFAULT '[]'");
     const ensureProjectEntryPositions = (table) => {
@@ -174,7 +180,7 @@ class Store {
 
   listProjects() {
     return this.db.prepare(`
-      SELECT p.id, p.name, p.save_path AS savePath, p.updated_at AS updatedAt,
+      SELECT p.id, p.name, p.save_path AS savePath, p.asset_folder_version AS assetFolderVersion, p.updated_at AS updatedAt,
              p.external_tracking AS externalTracking,
              COUNT(a.id) AS assetCount
       FROM projects p LEFT JOIN assets a ON a.project_id = p.id
@@ -187,11 +193,11 @@ class Store {
     return Number(result.changes) > 0;
   }
 
-  createProject({ name, savePath = "", censorshipConfig = {} }) {
+  createProject({ name, savePath = "", censorshipConfig = {}, assetFolderVersion = CURRENT_ASSET_FOLDER_VERSION }) {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    this.db.prepare("INSERT INTO projects (id, name, save_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
-      .run(id, name, savePath, now, now);
+    this.db.prepare("INSERT INTO projects (id, name, save_path, asset_folder_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(id, name, savePath, assetFolderVersion, now, now);
     this.db.prepare("UPDATE projects SET censorship_config = ? WHERE id = ?").run(JSON.stringify(censorshipConfig), id);
     this.db.prepare("INSERT INTO path_rules (project_id, template) VALUES (?, '')").run(id);
     return this.getProject(id);
@@ -203,7 +209,7 @@ class Store {
   }
 
   getProject(id) {
-    const project = this.db.prepare("SELECT id, name, save_path AS savePath, updated_at AS updatedAt, external_tracking AS externalTracking, censorship_config AS censorshipConfig FROM projects WHERE id = ?").get(id);
+    const project = this.db.prepare("SELECT id, name, save_path AS savePath, asset_folder_version AS assetFolderVersion, updated_at AS updatedAt, external_tracking AS externalTracking, censorship_config AS censorshipConfig FROM projects WHERE id = ?").get(id);
     if (!project) return null;
     project.externalTracking = Boolean(project.externalTracking);
     try { project.censorshipConfig = JSON.parse(project.censorshipConfig || "{}"); } catch { project.censorshipConfig = {}; }
@@ -224,7 +230,7 @@ class Store {
     return project;
   }
 
-  saveProject({ id, name, savePath, tags, pathTemplate, externalTracking, censorshipConfig = {} }, assetRenames = []) {
+  saveProject({ id, name, savePath, tags, pathTemplate, externalTracking, censorshipConfig = {} }, assetRenames = [], titleMoves = []) {
     const now = new Date().toISOString();
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -241,6 +247,13 @@ class Store {
         INSERT INTO path_rules (project_id, template) VALUES (?, ?)
         ON CONFLICT(project_id) DO UPDATE SET template = excluded.template
       `).run(id, pathTemplate);
+      if (titleMoves.length) {
+        const updateTitle = this.db.prepare("UPDATE work_title_images SET saved_path = ? WHERE id = ? AND project_id = ? AND saved_path = ?");
+        for (const move of titleMoves) {
+          const result = updateTitle.run(move.destination, move.id, id, move.source);
+          if (Number(result.changes) !== 1) throw new Error("저장 중 타이틀 이미지가 변경되었습니다.");
+        }
+      }
       if (assetRenames.length) {
         const update = this.db.prepare("UPDATE assets SET relative_path = ?, saved_path = ?, cleaned_path = ? WHERE id = ? AND project_id = ?");
         for (const asset of assetRenames) {

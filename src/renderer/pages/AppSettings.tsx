@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, ExternalLink, FolderArchive, Info, Keyboard, Palette, Plus, ShieldCheck, Star, Trash2, Upload } from "lucide-react";
+import { Download, ExternalLink, FolderArchive, Info, Keyboard, Palette, Plus, RectangleHorizontal, RectangleVertical, ShieldCheck, Square, Star, Trash2, Upload } from "lucide-react";
 import { DeleteConfirmModal, ShortcutInput, projectTabs } from "../components/Shell";
 import { ModelTargetsField } from "../features/censorship/ModelTargetsField";
 import { DEFAULT_CENSORSHIP } from "../features/censorship/settings";
@@ -8,13 +8,19 @@ import { DEFAULT_STICKERS, normalizedStickerFavoriteIds, publishStickerFavoriteI
 import { TWEMOJI_CATEGORIES, categorizedTwemojiIds, twemojiCharacter, twemojiSticker } from "../features/stickers/twemoji-library";
 import { DEFAULT_SHORTCUTS, DEFAULT_CENSOR_SHORTCUTS, pageShortcuts } from "../preferences/shortcuts";
 import { writeStoredPreferences } from "../preferences/storage";
-import { FONT_OPTIONS, PROMPT_FONT_SIZES, UI_SCALES } from "../preferences/app-preferences";
+import { FONT_OPTIONS, PROJECT_THUMBNAIL_RATIOS, PROMPT_FONT_SIZES, UI_SCALES } from "../preferences/app-preferences";
 import discordBlurpleIcon from "../assets/brands/Discord-Symbol-Blurple.svg";
 import discordWhiteIcon from "../assets/brands/Discord-Symbol-White.svg";
 import githubBlackIcon from "../assets/brands/GitHub_Invertocat_Black.svg";
 import githubWhiteIcon from "../assets/brands/GitHub_Invertocat_White.svg";
 import aaaLogoBlack from "../assets/app/AAA_logo_black.svg";
 import aaaLogoWhite from "../assets/app/AAA_logo_white.svg";
+
+const THUMBNAIL_OPTIONS = {
+  square: { label: "정사각형", icon: Square },
+  portrait: { label: "세로형", icon: RectangleVertical },
+  landscape: { label: "가로형", icon: RectangleHorizontal }
+};
 
 const SETTINGS_TABS: Array<[string, string, any]> = [
   ["general", "일반", Palette],
@@ -61,6 +67,7 @@ function mergeRestoredPreferences(current, incoming) {
   if (UI_SCALES.includes(source.uiScale)) next.uiScale = source.uiScale;
   if (PROMPT_FONT_SIZES.includes(source.promptFontSize)) next.promptFontSize = source.promptFontSize;
   if (projectTabs.some(({ id }) => id === source.projectStartPage)) next.projectStartPage = source.projectStartPage;
+  if (PROJECT_THUMBNAIL_RATIOS.includes(source.projectThumbnailRatio)) next.projectThumbnailRatio = source.projectThumbnailRatio;
   if ([3, 4, 5].includes(source.columns)) next.columns = source.columns;
   if (["square", "portrait", "landscape"].includes(source.ratio)) next.ratio = source.ratio;
   const restoreShortcuts = (defaults, saved, currentValues) => Object.fromEntries(Object.keys(defaults).map((key) => [key, typeof saved?.[key] === "string" ? saved[key] : currentValues?.[key] ?? defaults[key]]));
@@ -321,6 +328,19 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
                 onChange={(event) => onChange({ ...preferences, projectStartPage: event.target.value })}>
                 {projectTabs.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select>
+            </section>
+            <section className="app-setting-section">
+              <h2 id="project-thumbnail-ratio">프로젝트 썸네일 비율</h2>
+              <div className="choice-buttons" role="group" aria-labelledby="project-thumbnail-ratio">
+                {PROJECT_THUMBNAIL_RATIOS.map((ratio) => {
+                  const { label, icon: Icon } = THUMBNAIL_OPTIONS[ratio];
+                  const active = preferences.projectThumbnailRatio === ratio;
+                  return <button key={ratio} className={active ? "button-with-icon active" : "button-with-icon"}
+                    aria-pressed={active} onClick={() => onChange({ ...preferences, projectThumbnailRatio: ratio })}>
+                    <Icon size={16} />{label}
+                  </button>;
+                })}
+              </div>
             </section>
           </>}
 

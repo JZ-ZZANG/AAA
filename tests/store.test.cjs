@@ -31,7 +31,7 @@ test("프로젝트 내부 콘텐츠를 수정하면 최근 수정 프로젝트 �
   }
 });
 
-test("기존 프로젝트 DB를 스키마 변경 없이 열고 최근 수정 시각을 갱신한다", () => {
+test("기존 프로젝트의 에셋 위치와 수정 시각을 유지하며 폴더 버전을 추가한다", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaa-project-recency-legacy-"));
   const databasePath = path.join(root, "legacy.sqlite");
   let store;
@@ -68,9 +68,14 @@ test("기존 프로젝트 DB를 스키마 변경 없이 열고 최근 수정 시
   try {
     store = new Store(databasePath);
     const projectColumns = store.db.prepare("PRAGMA table_info(projects)").all().map((column) => column.name);
-    assert.deepEqual(projectColumns, ["id", "name", "save_path", "external_tracking", "censorship_config", "created_at", "updated_at"]);
+    assert.deepEqual(projectColumns, ["id", "name", "save_path", "external_tracking", "censorship_config", "created_at", "updated_at", "asset_folder_version"]);
+    const legacyProject = store.getProject("legacy-project");
+    assert.equal(legacyProject.assetFolderVersion, 1);
+    assert.equal(legacyProject.savePath, path.join(root, "legacy"));
+    assert.equal(legacyProject.updatedAt, "2000-01-01T00:00:00.000Z");
     store.savePrompt({ id: "legacy-prompt", projectId: "legacy-project", title: "기존 프롬프트", content: "업데이트 후 수정" });
     assert.equal(store.listProjects()[0].id, "legacy-project");
+    assert.equal(store.createProject({ name: "신규" }).assetFolderVersion, 2);
   } finally {
     store?.close();
     fs.rmSync(root, { recursive: true, force: true });

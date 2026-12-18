@@ -12,7 +12,8 @@ const { createAnimation, saveGeneratedAnimation } = require("./gif.cjs");
 const { inspectAiModel, runAiCensorship } = require("./ai-censorship.cjs");
 const { createCensorshipQueue } = require("./censorship-queue.cjs");
 const { withStagedFileDeletion } = require("./safe-delete.cjs");
-const { originAssetRoot, cleanedAssetRoot } = require("./project-paths.cjs");
+const { CURRENT_ASSET_FOLDER_VERSION, originAssetRoot, cleanedAssetRoot } = require("./project-paths.cjs");
+const { titleImageFolder, saveWithTitleImages } = require("./title-images.cjs");
 const { createZip, readArchive, safeArchiveName } = require("./project-archive.cjs");
 const { buildCharxEntries, charxSelection } = require("./charx.cjs");
 const { addStickers, deleteSticker, listStickers, stickerPath } = require("./stickers.cjs");
@@ -44,6 +45,7 @@ let store;
 let aiRuntime;
 const censorshipQueue = createCensorshipQueue();
 const assetOperations = new Map();
+const titleOperations = new Map();
 const pendingRenameRecovery = new Set();
 let renamingProjectId = "";
 let activeAiCensorshipPromise = null;
@@ -323,6 +325,29 @@ function handleAssetOperation(channel, getProjectId, handler) {
   });
 }
 
+function handleTitleOperation(channel, getProjectId, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    const id = requiredText(getProjectId(...args), "프로젝트 ID");
+    const previous = titleOperations.get(id) || Promise.resolve();
+    const operation = previous.then(() => handler(event, ...args));
+    const pending = operation.catch(() => {});
+    titleOperations.set(id, pending);
+    try { return await operation; }
+    finally { if (titleOperations.get(id) === pending) titleOperations.delete(id); }
+  });
+}
+
+function titleFolder(project) {
+  return titleImageFolder(project, app.getPath("userData"));
+}
+
+async function createAssetFolders(project) {
+  if (!project.savePath) return;
+  await fs.promises.mkdir(originAssetRoot(project), { recursive: true });
+  await fs.promises.mkdir(titleFolder(project), { recursive: true });
+  if (project.censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot(project), { recursive: true });
+}
+
 async function archiveEntry(entries, name, filePath) {
   if (filePath && (await statsOrNull(filePath))?.isFile()) {
     entries.push({ name: safeArchiveName(name), data: await fs.promises.readFile(filePath) });
@@ -360,7 +385,7 @@ async function buildProjectArchive(project) {
   };
   const manifest = {
     format: "aaa-project", version: 1,
-    project: { name: project.name, tags: project.tags, pathTemplate: project.pathTemplate, censorshipConfig },
+    project: { name: project.name, tags: project.tags, pathTemplate: project.pathTemplate, censorshipConfig, assetFolderVersion: project.assetFolderVersion },
     prompts, lorebooks, situations, folders, work: store.getWork(project.id), titleImages, assets
   };
   entries.unshift({ name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2), "utf8") });
@@ -381,6 +406,8 @@ async function restoreProjectArchive(archivePath, parentPathValue) {
   const entries = await readArchive(path.resolve(requiredText(archivePath, "프로젝트 압축파일")));
   const manifest = archiveManifest(entries);
   const name = projectFolderName(manifest.project.name);
+  const assetFolderVersion = manifest.project.assetFolderVersion ?? 1;
+  if (![1, CURRENT_ASSET_FOLDER_VERSION].includes(assetFolderVersion)) throw new Error("지원하지 않는 에셋 폴더 버전입니다.");
   const parentPath = path.resolve(requiredText(parentPathValue, "저장 위치"));
   const savePath = path.resolve(parentPath, name);
   if (path.dirname(savePath).toLowerCase() !== parentPath.toLowerCase()) throw new Error("프로젝트 저장 경로가 올바르지 않습니다.");
@@ -396,8 +423,8 @@ async function restoreProjectArchive(archivePath, parentPathValue) {
   };
   let createdProject = null;
   try {
-    await fs.promises.mkdir(originAssetRoot({ savePath }), { recursive: true });
-    if (manifest.project.censorshipConfig?.enabled === true) await fs.promises.mkdir(cleanedAssetRoot({ savePath }), { recursive: true });
+    const project = { name, savePath, assetFolderVersion, censorshipConfig: manifest.project.censorshipConfig || {} };
+    await createAssetFolders(project);
     const tagIds = new Map();
     const tags = (Array.isArray(manifest.project.tags) ? manifest.project.tags : []).map((tag) => {
       const id = crypto.randomUUID();
@@ -408,7 +435,7 @@ async function restoreProjectArchive(archivePath, parentPathValue) {
     const pathTemplate = restorePathTemplate(manifest.project.pathTemplate, manifest.project.pathBindings)
       .replace(/\{tag:([^}]+)\}/g, (token, id) => tagIds.has(id) ? `{tag:${tagIds.get(id)}}` : token)
       .replace(/\{group:([^{}]+):(\d+)\}/g, (token, id, group) => tagIds.has(id) ? `{group:${tagIds.get(id)}:${group}}` : token);
-    createdProject = store.createProject({ name, savePath, censorshipConfig: manifest.project.censorshipConfig || {} });
+    createdProject = store.createProject(project);
     store.saveProject(validateProjectConfig({ ...createdProject, tags, pathTemplate, externalTracking: false, censorshipConfig: manifest.project.censorshipConfig || {} }));
     const restoreFolders = (items, type) => {
       const ids = new Map();
@@ -441,20 +468,20 @@ async function restoreProjectArchive(archivePath, parentPathValue) {
       const item = manifest.titleImages[index];
       const slot = store.createWorkTitleSlot(createdProject.id);
       if (item.archivePath) {
-        const destination = path.join(savePath, `Title${String(index + 1).padStart(3, "0")}${path.extname(item.sourceName || item.archivePath).toLowerCase()}`);
+        const destination = path.join(titleFolder(createdProject), `Title${String(index + 1).padStart(3, "0")}${path.extname(item.sourceName || item.archivePath).toLowerCase()}`);
         await writeEntry(item.archivePath, destination);
         store.setWorkTitleSlotImage(slot.id, createdProject.id, path.basename(destination), destination);
       }
     }
     for (const item of manifest.assets || []) {
       const relativePath = safeArchiveName(item.relativePath).replaceAll("/", path.sep);
-      const originalPath = path.join(originAssetRoot({ savePath }), relativePath);
+      const originalPath = path.join(originAssetRoot(createdProject), relativePath);
       await writeEntry(item.originalPath, originalPath);
       const stats = await fs.promises.stat(originalPath);
       const asset = store.addAsset({ projectId: createdProject.id, sourceName: item.sourceName || path.basename(originalPath), relativePath, savedPath: originalPath, fileSize: stats.size, modifiedAt: stats.mtimeMs });
       if (item.cleanedPath) {
         const cleanedRelative = safeArchiveName(item.cleanedPath.replace(/^files[\\/]cleaned[\\/]/, "")).replaceAll("/", path.sep);
-        const cleanedPath = path.join(cleanedAssetRoot({ savePath }), cleanedRelative);
+        const cleanedPath = path.join(cleanedAssetRoot(createdProject), cleanedRelative);
         await writeEntry(item.cleanedPath, cleanedPath);
         store.setAssetReview(asset.id, ["auto", "manual"].includes(item.reviewStatus) ? item.reviewStatus : "unreviewed", cleanedPath);
       }
@@ -623,7 +650,7 @@ function registerIpc() {
       const project = projects[index];
       try {
         const archiveName = uniqueProjectArchiveName(project.name, usedNames);
-        await fs.promises.writeFile(path.join(outputPath, archiveName), await buildProjectArchive(project), { flag: "wx" });
+        await fs.promises.writeFile(path.join(outputPath, archiveName), await buildProjectArchive(store.getProject(project.id)), { flag: "wx" });
         succeeded += 1;
       } catch (error) {
         failures.push({ name: project.name, message: error?.message || "백업하지 못했습니다." });
@@ -892,13 +919,14 @@ function registerIpc() {
       outputPath: "",
       outputExtension: PROJECT_EXTENSIONS.has(input?.censorshipExtension) ? input.censorshipExtension : ".png"
     };
-    if (savePath) await fs.promises.mkdir(originAssetRoot({ savePath }), { recursive: true });
-    if (censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot({ savePath }), { recursive: true });
-    return store.createProject({ name, savePath, censorshipConfig });
+    const project = { name, savePath, censorshipConfig, assetFolderVersion: CURRENT_ASSET_FOLDER_VERSION };
+    await createAssetFolders(project);
+    return store.createProject(project);
   });
   ipcMain.handle("projects:delete", (_event, id) => {
     const projectId = requiredText(id, "프로젝트 ID");
     requireAssetsAvailable(projectId);
+    if (titleOperations.has(projectId)) throw new Error("프로젝트 저장이 끝난 뒤 다시 시도해 주세요.");
     return store.deleteProject(projectId);
   });
   ipcMain.handle("projects:preview-asset-renames", async (_event, input) => {
@@ -909,18 +937,20 @@ function registerIpc() {
     const plan = await inspectAssetRenamePlan(previous, validated, store.listAssets(validated.id));
     return plan.summary;
   });
-  ipcMain.handle("projects:save", async (event, input, rename) => {
-    const validated = validateProjectConfig(input, false);
-    const id = validated.id;
+  handleTitleOperation("projects:save", (input) => input?.id, async (event, input, rename) => {
+    const config = validateProjectConfig(input, false);
+    const id = config.id;
     requireAssetsAvailable(id);
-    if (!store.getProject(id)) throw new Error("프로젝트를 찾을 수 없습니다.");
+    const previous = store.getProject(id);
+    if (!previous) throw new Error("프로젝트를 찾을 수 없습니다.");
+    const validated = { ...config, assetFolderVersion: previous.assetFolderVersion };
+    const saveTitles = (save) => saveWithTitleImages(titleFolder(validated), store.listWorkTitleImages(id), save);
     if (!rename) {
       validatePathCollision(await findPathRuleCollisionAsync(validated.tags, projectPathRules(validated)));
-      if (validated.savePath) await fs.promises.mkdir(originAssetRoot(validated), { recursive: true });
-      if (validated.censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot(validated), { recursive: true });
+      await createAssetFolders(validated);
       requireAssetsAvailable(id);
       if (!store.getProject(id)) throw new Error("프로젝트를 찾을 수 없습니다.");
-      return store.saveProject(validated);
+      return saveTitles((moves) => store.saveProject(validated, [], moves));
     }
 
     if (renamingProjectId || assetOperations.has(id) || ["downloading", "installing"].includes(updateState.status)) {
@@ -941,7 +971,6 @@ function registerIpc() {
     };
     try {
       report("planning", 0, 0);
-      const previous = store.getProject(id);
       const assets = store.listAssets(id);
       const plan = await inspectAssetRenamePlan(previous, validated, assets);
       if (rename.key !== plan.summary.key || !plan.changes.length) {
@@ -949,7 +978,7 @@ function registerIpc() {
       }
       validatePathCollision(await findPathRuleCollisionAsync(validated.tags, projectPathRules(validated)));
       if (validated.censorshipConfig.enabled) await fs.promises.mkdir(cleanedAssetRoot(validated), { recursive: true });
-      return await applyAssetRenames(store, previous, validated, assets, plan.changes, report);
+      return await saveTitles((moves) => applyAssetRenames(store, previous, validated, assets, plan.changes, report, moves));
     } catch (error) {
       if (store.listAssetRenameJobs().some((job) => job.projectId === id)) pendingRenameRecovery.add(id);
       throw error;
@@ -1111,12 +1140,30 @@ function registerIpc() {
     return store.saveWork(projectId, introduction, tags, characterPreference, ageRating, projectName);
   });
   ipcMain.handle("works:list-images", (_event, projectId) => store.listWorkTitleImages(requiredText(projectId, "프로젝트 ID")));
+  handleTitleOperation("works:open-title-folder", (id) => id, async (_event, id) => {
+    const project = store.getProject(requiredText(id, "프로젝트 ID"));
+    if (!project) throw new Error("프로젝트를 찾을 수 없습니다.");
+    const folders = new Set<string>();
+    for (const image of store.listWorkTitleImages(project.id)) {
+      if (image.savedPath) folders.add(path.dirname(image.savedPath));
+    }
+    if (!folders.size) {
+      const folder = titleFolder(project);
+      await fs.promises.mkdir(folder, { recursive: true });
+      folders.add(folder);
+    }
+    for (const folder of folders) {
+      if (!(await statsOrNull(folder))?.isDirectory()) throw new Error(`타이틀 폴더를 찾을 수 없습니다. ${folder}`);
+      const error = await shell.openPath(folder);
+      if (error) throw new Error(error);
+    }
+  });
   ipcMain.handle("works:create-slot", (_event, projectIdValue) => {
     const projectId = requiredText(projectIdValue, "프로젝트 ID");
     if (!store.getProject(projectId)) throw new Error("프로젝트를 찾을 수 없습니다.");
     return store.createWorkTitleSlot(projectId);
   });
-  ipcMain.handle("works:add-image", async (_event, input) => {
+  handleTitleOperation("works:add-image", (input) => input?.projectId, async (_event, input) => {
     const projectId = requiredText(input?.projectId, "프로젝트 ID");
     const slotId = requiredText(input?.slotId, "타이틀 슬롯 ID");
     const project = store.getProject(projectId);
@@ -1130,7 +1177,7 @@ function registerIpc() {
     catch (error) { if (error.code === "ENOENT") throw new Error("지원하는 이미지 파일을 선택해 주세요."); throw error; }
     if (!sourceStats.isFile() || !IMAGE_EXTENSIONS.has(path.extname(sourcePath).toLowerCase())) throw new Error("지원하는 이미지 파일을 선택해 주세요.");
     const fileName = `Title${String(Number(slot.position) + 1).padStart(3, "0")}${path.extname(sourcePath).toLowerCase()}`;
-    const titleRoot = project.savePath || path.join(app.getPath("userData"), "projects", project.id, "title_images");
+    const titleRoot = titleFolder(project);
     await fs.promises.mkdir(titleRoot, { recursive: true });
     const destination = path.join(titleRoot, fileName);
     try { await fs.promises.copyFile(sourcePath, destination, fs.constants.COPYFILE_EXCL); }
@@ -1141,7 +1188,7 @@ function registerIpc() {
     }
     return store.listWorkTitleImages(projectId).find((item) => item.id === slotId);
   });
-  ipcMain.handle("works:delete-image", async (_event, projectIdValue, idValue) => {
+  handleTitleOperation("works:delete-image", (id) => id, async (_event, projectIdValue, idValue) => {
     const projectId = requiredText(projectIdValue, "프로젝트 ID");
     const id = requiredText(idValue, "타이틀 이미지 ID");
     const image = store.listWorkTitleImages(projectId).find((item) => item.id === id);
@@ -1151,7 +1198,7 @@ function registerIpc() {
       return true;
     });
   });
-  ipcMain.handle("works:delete-slot", async (_event, projectIdValue, idValue) => {
+  handleTitleOperation("works:delete-slot", (id) => id, async (_event, projectIdValue, idValue) => {
     const projectId = requiredText(projectIdValue, "프로젝트 ID");
     const id = requiredText(idValue, "타이틀 슬롯 ID");
     const image = store.listWorkTitleImages(projectId).find((item) => item.id === id);

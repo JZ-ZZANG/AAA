@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ClipboardCopy, Plus, Trash2, X } from "lucide-react";
+import { ClipboardCopy, FolderOpen, Plus, Trash2, X } from "lucide-react";
 import { MarkdownEditor } from "../components/MarkdownEditor";
 import { DeleteConfirmModal } from "../components/Shell";
 
@@ -49,6 +49,11 @@ function Work({ project, onSaved }) {
 
   function addTag() { const tag = tagInput.trim().replaceAll(",", ""); if (tag && !work.tags.includes(tag)) updateWork({ tags: [...work.tags, tag] }); setTagInput(""); }
   async function copyIntroduction() { try { await navigator.clipboard.writeText(workRef.current.introduction || ""); setStatus("복사됨"); } catch { setStatus("클립보드에 복사하지 못했습니다."); } }
+
+  async function openTitleFolder() {
+    try { await window.aaa.works.openTitleFolder(project.id); }
+    catch (reason) { setStatus(reason.message); }
+  }
 
   async function addSlot() {
     try {
@@ -101,7 +106,15 @@ function Work({ project, onSaved }) {
       {status && <span className={`work-status ${status.includes("저장") || status.includes("삭제") ? "success" : "error"}`}>{status}</span>}
     </div>
     <div className="work-properties">
-      <div className="work-section work-title-section"><div className="work-section-heading"><h2>타이틀 이미지</h2><button className="outline-button button-with-icon" onClick={addSlot}><Plus size={16} />타이틀 추가</button></div><div className="board-grid work-title-grid">{titleSlots.map((slot) => <article className={`board-card ${dragging === (slot.id || "default-title") ? "dragging" : ""}`} key={slot.id} onDragOver={(event) => { if (slot.savedPath) return; event.preventDefault(); setDragging(slot.id || "default-title"); }} onDragLeave={() => setDragging("")} onDrop={(event) => { if (slot.savedPath) return; event.preventDefault(); setDragging(""); addImage([...event.dataTransfer.files].find((file) => file.type.startsWith("image/")), slot.id); }}>
+      <div className="work-section work-title-section">
+        <div className="work-section-heading">
+          <h2>타이틀 이미지</h2>
+          <div className="work-title-controls">
+            <button className="outline-button button-with-icon" onClick={openTitleFolder}><FolderOpen size={16} />폴더 열기</button>
+            <button className="outline-button button-with-icon" onClick={addSlot}><Plus size={16} />타이틀 추가</button>
+          </div>
+        </div>
+        <div className="board-grid work-title-grid">{titleSlots.map((slot) => <article className={`board-card ${dragging === (slot.id || "default-title") ? "dragging" : ""}`} key={slot.id} onDragOver={(event) => { if (slot.savedPath) return; event.preventDefault(); setDragging(slot.id || "default-title"); }} onDragLeave={() => setDragging("")} onDrop={(event) => { if (slot.savedPath) return; event.preventDefault(); setDragging(""); addImage([...event.dataTransfer.files].find((file) => file.type.startsWith("image/")), slot.id); }}>
         {slot.savedPath ? <img src={`aaa-asset://${slot.id}?v=${encodeURIComponent(slot.createdAt)}`} /> : <div className="card-drop">이미지 드롭</div>}
         <div className="card-info"><strong>{`Title${String(Number(slot.position) + 1).padStart(3, "0")}`}</strong><small>{slot.sourceName || "이미지 없음"}</small><div className="work-title-actions">{slot.savedPath && <button className="asset-delete-button" aria-label={`${slot.sourceName} 이미지 삭제`} title="이미지만 삭제" onClick={() => setDeleteTarget({ mode: "image", slot })}><Trash2 size={15} /></button>}<button className="asset-delete-button" disabled={!slot.id} aria-label="타이틀 블록 삭제" title="블록 삭제" onClick={() => requestSlotDelete(slot)}><X size={15} /></button></div></div>
       </article>)}</div></div>

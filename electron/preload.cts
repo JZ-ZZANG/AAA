@@ -196,6 +196,7 @@ contextBridge.exposeInMainWorld("aaa", {
     get: (projectId) => ipcRenderer.invoke("works:get", projectId),
     save: (input) => ipcRenderer.invoke("works:save", input),
     listImages: (projectId) => ipcRenderer.invoke("works:list-images", projectId),
+    openTitleFolder: (projectId) => ipcRenderer.invoke("works:open-title-folder", projectId),
     createSlot: (projectId) => ipcRenderer.invoke("works:create-slot", projectId),
     addImage: (input) => ipcRenderer.invoke("works:add-image", input),
     deleteImage: (projectId, id) => ipcRenderer.invoke("works:delete-image", projectId, id),

@@ -28,6 +28,7 @@ test("기존 앱 설정을 읽고 누락된 기본값을 채운 뒤 같은 키�
   assert.equal(preferences.fontFamily, "pretendard");
   assert.equal(preferences.uiScale, 100);
   assert.equal(preferences.promptFontSize, 14);
+  assert.equal(preferences.projectThumbnailRatio, "square");
   assert.equal(preferences.shortcuts.home, "Ctrl+H");
   assert.equal(preferences.shortcuts.settings, "F12");
   assert.equal(preferences.censorship.confidence, 50);
@@ -40,7 +41,14 @@ test("기존 앱 설정을 읽고 누락된 기본값을 채운 뒤 같은 키�
   assert.equal(loadAppPreferences().fontFamily, "malgun");
   assert.equal(loadAppPreferences().uiScale, 125);
   assert.equal(loadAppPreferences().promptFontSize, 24);
-  writeStoredPreferences({ ...preferences, fontFamily: "unknown", uiScale: 0, promptFontSize: 999 });
+  for (const projectThumbnailRatio of ["portrait", "landscape", "square"]) {
+    writeStoredPreferences({ ...preferences, ratio: "landscape", projectThumbnailRatio });
+    const restored = loadAppPreferences();
+    assert.equal(restored.projectThumbnailRatio, projectThumbnailRatio);
+    assert.equal(restored.ratio, "landscape");
+  }
+  writeStoredPreferences({ ...preferences, fontFamily: "unknown", uiScale: 0, promptFontSize: 999, projectThumbnailRatio: "unknown" });
+  assert.equal(loadAppPreferences().projectThumbnailRatio, "square");
   assert.equal(loadAppPreferences().uiScale, 100);
   assert.equal(loadAppPreferences().promptFontSize, 14);
   assert.equal(loadAppPreferences().fontFamily, "pretendard");

@@ -226,7 +226,7 @@ async function recoverAssetRenames(store, job, report = (_phase, _completed, _to
   store.clearAssetRenameJob(projectId);
 }
 
-async function applyAssetRenames(store, previous, next, assets, changes, report) {
+async function applyAssetRenames(store, previous, next, assets, changes, report, titleMoves = []) {
   const { moves, updates } = await prepareMoves(previous, assets, changes, report);
   const job = { projectId: previous.id, phase: "staging", moves };
   store.recordAssetRenameJob(job);
@@ -249,7 +249,7 @@ async function applyAssetRenames(store, previous, next, assets, changes, report)
       await moveFile(temporary, destination);
       report("placing", index + 1, moves.length);
     }
-    return store.saveProject(next, updates);
+    return store.saveProject(next, updates, titleMoves);
   } catch (error) {
     try { await recoverAssetRenames(store, job, report); }
     catch (recoveryError) {

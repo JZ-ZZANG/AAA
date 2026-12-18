@@ -7,7 +7,6 @@ import { withProjectCensorshipDefaults } from "../censorship/settings";
 import { classificationProjectAreas } from "./layout";
 import { expandNumberRange, fillNumberRange, findNumberRange, parseNumberRange } from "./number-range";
 import { classificationPathRules, editableRule, isGroupSeparator, parseTagValues, pathRuleTokens, storedRule, tagValueLines } from "./path-rule-editor";
-import { Progress } from "./Progress";
 
 type RangeMenu = NonNullable<ReturnType<typeof findNumberRange>> & {
   tagId: string;
@@ -110,11 +109,9 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
   const [rangeMenu, setRangeMenu] = useState<RangeMenu | null>(null);
   const [rangeFillDialog, setRangeFillDialog] = useState<RangeFillDialog | null>(null);
   const [skipAssigned, setSkipAssigned] = useState(true);
-  const [showProgressModal, setShowProgressModal] = useState(false);
   const [syncingExternal, setSyncingExternal] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [trackedExtension, setTrackedExtension] = useState(".png");
-  const [refreshVersion, setRefreshVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [savePrompt, setSavePrompt] = useState<{ input: typeof draft; preview: RenamePreview } | null>(null);
   const [renameProgress, setRenameProgress] = useState<RenameProgress | null>(null);
@@ -320,10 +317,11 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
         });
       }
       const rename = renameFiles ? { requestId, key: preview.key } : undefined;
-      const saved = withProjectCensorshipDefaults(await window.aaa.projects.save(input, rename));
+      const { titleMoveWarning, ...savedProject } = await window.aaa.projects.save(input, rename);
+      const saved = withProjectCensorshipDefaults(savedProject);
       setDraft(saved);
       setRules(editableRules(saved));
-      setMessage(renameFiles ? `원본 ${preview.originals.toLocaleString()}개, 검열본 ${preview.cleaned.toLocaleString()}개의 파일 이름을 변경하고 저장했습니다.` : "저장됨");
+      setMessage(titleMoveWarning || (renameFiles ? `원본 ${preview.originals.toLocaleString()}개, 검열본 ${preview.cleaned.toLocaleString()}개의 파일 이름을 변경하고 저장했습니다.` : "저장됨"));
       onLayoutChange(draftLayout);
       onSaved(saved);
     } catch (reason) { setMessage(reason.message); }
@@ -331,10 +329,7 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
       unsubscribe?.();
       setRenameProgress(null);
       finishSaving();
-      if (renameFiles) {
-        onAssetsChanged();
-        setRefreshVersion((current) => current + 1);
-      }
+      if (renameFiles) onAssetsChanged();
     }
   }
 
@@ -379,7 +374,6 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
     try {
       await window.aaa.assets.syncExternal(project.id, trackedExtension);
       onAssetsChanged();
-      setRefreshVersion((current) => current + 1);
       setMessage("외부 변경 사항 갱신됨");
       setShowSyncModal(false);
     } catch (reason) { setMessage(reason.message); }
@@ -435,10 +429,11 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
           <button type="button" key={token} onClick={() => insertToken(name)}>{name}</button>
         )}</div>
 
+        {draft.savePath && <p>저장하면 등록한 타이틀 이미지는 에셋 위치의 title 폴더로 이동합니다.</p>}
         {message && <p className={message === "저장됨" || message.endsWith("갱신됨") || message.endsWith("변경하고 저장했습니다.") ? "success" : "error"}>{message}</p>}
         <button className="primary-button full" disabled={saving || !draft.savePath} onClick={save}>{saving ? "저장 중" : project.savePath ? "설정 저장" : "에셋 활성화"}</button>
       </section>
-      <section className="progress-launch-card"><h2>에셋 작업률</h2><button className="outline-button full" disabled={!project.savePath} onClick={() => setShowProgressModal(true)}>에셋 작업률 확인</button>{showProgressModal && <div className="modal-backdrop progress-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowProgressModal(false)}><section className="modal progress-modal"><div className="modal-heading"><h2>에셋 작업률</h2><button className="modal-close" onClick={() => setShowProgressModal(false)}>×</button></div><div className="progress-modal-content"><Progress project={project} refreshVersion={refreshVersion} /></div></section></div>}</section><section className="progress-launch-card"><h2>외부 변경 추적</h2><button className="outline-button full" disabled={syncingExternal || saving || !project.savePath || draft.savePath !== project.savePath} onClick={() => setShowSyncModal(true)}>{syncingExternal ? "갱신 중" : "외부 변경 추적 갱신"}</button>{draft.savePath !== project.savePath && <p>변경한 에셋 위치를 먼저 저장해 주세요.</p>}</section>
+      <section className="progress-launch-card"><h2>외부 변경 추적</h2><button className="outline-button full" disabled={syncingExternal || saving || !project.savePath || draft.savePath !== project.savePath} onClick={() => setShowSyncModal(true)}>{syncingExternal ? "갱신 중" : "외부 변경 추적 갱신"}</button>{draft.savePath !== project.savePath && <p>변경한 에셋 위치를 먼저 저장해 주세요.</p>}</section>
     </aside>
   </div>
     {savePrompt && createPortal(<div className="modal-backdrop">
@@ -452,7 +447,7 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
         {savePrompt.preview.count > 0 && <p>프로젝트 전체에서 이름을 변경할 파일은 원본 {savePrompt.preview.originals.toLocaleString()}개, 검열본 {savePrompt.preview.cleaned.toLocaleString()}개입니다.</p>}
         {savePrompt.preview.unmatched > 0 && <p>새 규칙에 연결할 수 없는 에셋 {savePrompt.preview.unmatched.toLocaleString()}개는 기존 경로에 남습니다.</p>}
         {savePrompt.preview.missing > 0 && <p>등록된 파일을 찾을 수 없는 에셋 {savePrompt.preview.missing.toLocaleString()}개는 변경 대상에서 제외됩니다.</p>}
-        {savePrompt.preview.rootChanged && <p>에셋 위치가 바뀌므로 기존 파일은 현재 폴더에 남습니다.</p>}
+        {savePrompt.preview.rootChanged && <p>기존 원본과 검열본은 현재 폴더에 남고, 타이틀 이미지는 새 위치의 title 폴더로 이동합니다.</p>}
         <div className="modal-actions">
           <button type="button" className="text-button" autoFocus onClick={cancelSave}>취소</button>
           <button type="button" className={savePrompt.preview.count ? "outline-button" : "primary-button"} onClick={() => persist(savePrompt.input, savePrompt.preview)}>설정만 저장</button>

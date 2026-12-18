@@ -11,6 +11,7 @@ export const FONT_OPTIONS = [
 
 export const UI_SCALES = Array.from({ length: 11 }, (_, index) => 75 + index * 5);
 export const PROMPT_FONT_SIZES = Array.from({ length: 13 }, (_, index) => index + 12);
+export const PROJECT_THUMBNAIL_RATIOS = ["square", "portrait", "landscape"] as const;
 
 const DEFAULT_PREFERENCES = {
   theme: "system",
@@ -18,6 +19,7 @@ const DEFAULT_PREFERENCES = {
   promptFontSize: 14,
   fontFamily: "pretendard",
   projectStartPage: "work",
+  projectThumbnailRatio: "square",
   columns: 4,
   ratio: "square",
   shortcuts: DEFAULT_SHORTCUTS,
@@ -32,6 +34,8 @@ export function loadAppPreferences() {
     return {
       ...DEFAULT_PREFERENCES,
       ...stored,
+      projectThumbnailRatio: PROJECT_THUMBNAIL_RATIOS.includes(stored.projectThumbnailRatio)
+        ? stored.projectThumbnailRatio : DEFAULT_PREFERENCES.projectThumbnailRatio,
       uiScale: UI_SCALES.includes(stored.uiScale) ? stored.uiScale : DEFAULT_PREFERENCES.uiScale,
       promptFontSize: PROMPT_FONT_SIZES.includes(stored.promptFontSize) ? stored.promptFontSize : DEFAULT_PREFERENCES.promptFontSize,
       fontFamily: FONT_OPTIONS.some(({ id }) => id === stored.fontFamily) ? stored.fontFamily : DEFAULT_PREFERENCES.fontFamily,

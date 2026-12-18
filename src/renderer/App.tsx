@@ -205,7 +205,8 @@ export default function App() {
       />
     );
   } else {
-    page = <Home projects={projects} loading={loading} onCreate={() => setModal(true)} onOpen={(projectId) => navigate({ projectId })} />;
+    page = <Home projects={projects} loading={loading} thumbnailRatio={preferences.projectThumbnailRatio}
+      onCreate={() => setModal(true)} onOpen={(projectId) => navigate({ projectId })} />;
   }
 
   const updateBlocking = ["downloading", "installing"].includes(updateState.status);

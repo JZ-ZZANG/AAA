@@ -35,7 +35,7 @@ function ProjectThumbnail({ image }) {
   );
 }
 
-function Home({ projects, loading, onCreate, onOpen }) {
+function Home({ projects, loading, thumbnailRatio, onCreate, onOpen }) {
   return (
     <main className="page home-page">
       <section className="home-section home-project-section">
@@ -46,7 +46,7 @@ function Home({ projects, loading, onCreate, onOpen }) {
         {loading || !projects.length ? (
           <div className="empty-state">{loading ? "불러오는 중" : "프로젝트가 없습니다."}</div>
         ) : (
-          <div className="recent-project-grid">
+          <div className="recent-project-grid" data-thumbnail-ratio={thumbnailRatio}>
             {projects.slice(0, 3).map((project) => (
               <button className="project-card" key={project.id} title={project.name} onClick={() => onOpen(project.id)}>
                 <ProjectThumbnail image={project.titleImage} />
