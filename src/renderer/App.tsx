@@ -205,13 +205,13 @@ export default function App() {
       />
     );
   } else {
-    page = <Home projects={projects} loading={loading} thumbnailRatio={preferences.projectThumbnailRatio}
+    page = <Home projects={projects} loading={loading}
       onCreate={() => setModal(true)} onOpen={(projectId) => navigate({ projectId })} />;
   }
 
   const updateBlocking = ["downloading", "installing"].includes(updateState.status);
   return (
-    <div className="app">
+    <div className="app" data-thumbnail-ratio={preferences.projectThumbnailRatio}>
       <ActivityBar
         project={project}
         tool={tool}
