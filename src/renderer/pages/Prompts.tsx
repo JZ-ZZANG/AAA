@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ClipboardCopy, Eye, GripVertical, LibraryBig, Plus, Save, Table2, X } from "lucide-react";
 import { MarkdownEditor } from "../components/MarkdownEditor";
+import { useAgentDestination, useAgentEditor } from "../features/agent/ProjectAgent";
 import { MarkdownPreviewModal } from "../components/MarkdownPreview";
 import { TemplatePicker } from "../components/TemplatePicker";
 import { EntryFolders } from "../components/LorebookTemplateFolders";
@@ -147,6 +148,15 @@ function Prompts({ project, sidebarCollapsed, kind = "prompt", api = null }) {
   const markdownEditor = useRef(null);
   const draggedId = useRef(null);
 
+  useAgentDestination(isSituation ? "situation" : "prompt", !api && !loading, selectPrompt);
+
+  useAgentEditor(() => {
+    const current = draftRef.current;
+    const text = markdownEditor.current?.snapshot();
+    if (api || loading || !text || !current || current.id !== selectedId || current.projectId !== project.id) return null;
+    return { projectId: project.id, kind: isSituation ? "situation" : "prompt", id: current.id, title: current.title, ...text };
+  });
+
   function setCurrentDraft(nextDraft) {
     draftRef.current = nextDraft;
     setDraft(nextDraft);
@@ -211,8 +221,9 @@ function Prompts({ project, sidebarCollapsed, kind = "prompt", api = null }) {
     if (id === selectedId) return;
     try {
       clearTimeout(autoSaveTimer.current);
-      await saveDraft();
+      if (draftRef.current && !(await saveDraft())) return;
       const prompt = await entryApi.get(id);
+      if (!prompt || (!api && prompt.projectId !== project.id)) { setStatus("문서 없음"); return; }
       setSelectedId(id); setCurrentDraft(prompt); setSelection({ length: 0 }); setCursorWord(""); setStatus("");
     } catch (reason) { setStatus(reason.message); }
   }

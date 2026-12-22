@@ -1,5 +1,5 @@
 import { useEffect, useState, type ElementType } from "react";
-import { ImageOff, X } from "lucide-react";
+import { Check, Copy, ImageOff, X } from "lucide-react";
 
 const codeFencePattern = /^\s*(`{3,}|~{3,})(.*)$/;
 const previewCommentPattern = /^\s*\[(?:\/\/)?\]:\s*#\s*\(.*\)\s*$/;
@@ -65,7 +65,7 @@ function MarkdownImage({ source, alt, title, basePath }) {
   return <img src={resolvedSource} alt={alt} title={title || undefined} loading="lazy" onError={() => setFailed(true)} />;
 }
 
-function renderInline(value, keyPrefix, basePath) {
+function renderInline(value, keyPrefix, { basePath, chat }) {
   const pattern = /(!\[[^\]]*\]\([^)]+\)|`[^`]+`|\*{3}[^*]+\*{3}|___[^_]+___|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)]+\)|\*[^*\n]+\*|_[^_\n]+_)/g;
   const nodes = [];
   let cursor = 0;
@@ -75,14 +75,17 @@ function renderInline(value, keyPrefix, basePath) {
     const key = `${keyPrefix}-${match.index}`;
     if (token.startsWith("![")) {
       const image = /^!\[([^\]]*)\]\((?:<([^>]+)>|(\S+?))(?:\s+["']([^"']*)["'])?\)$/.exec(token);
-      nodes.push(image ? <MarkdownImage key={key} source={image[2] || image[3]} alt={image[1]} title={image[4]} basePath={basePath} /> : token);
+      if (!image) nodes.push(token);
+      else if (chat) nodes.push(image[1] || token);
+      else nodes.push(<MarkdownImage key={key} source={image[2] || image[3]} alt={image[1]} title={image[4]} basePath={basePath} />);
     } else if (token.startsWith("`")) nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
     else if (token.startsWith("***") || token.startsWith("___")) nodes.push(<strong key={key}><em>{token.slice(3, -3)}</em></strong>);
     else if (token.startsWith("**") || token.startsWith("__")) nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
     else if (token.startsWith("~~")) nodes.push(<del key={key}>{token.slice(2, -2)}</del>);
     else if (token.startsWith("[")) {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-      nodes.push(<a key={key} href={link[2]} target="_blank" rel="noreferrer">{link[1]}</a>);
+      if (chat) nodes.push(link[1] === link[2] ? link[1] : `${link[1]} (${link[2]})`);
+      else nodes.push(<a key={key} href={link[2]} target="_blank" rel="noreferrer">{link[1]}</a>);
     } else nodes.push(<em key={key}>{token.slice(1, -1)}</em>);
     cursor = match.index + token.length;
   }
@@ -105,7 +108,35 @@ function startsBlock(lines, index) {
     || (index + 1 < lines.length && line.includes("|") && isTableDivider(lines[index + 1]));
 }
 
-function MarkdownPreview({ content, basePath = "" }) {
+function ChatCodeBlock({ info, code }: { info: string; code: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (status === "idle") return;
+    const timer = window.setTimeout(() => setStatus("idle"), 1800);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setStatus("copied");
+    } catch { setStatus("failed"); }
+  }
+
+  return <div className="agent-code-block">
+    <header>
+      <small>{info}</small>
+      {status === "failed" && <small role="alert" className="error">코드 복사 실패</small>}
+      <button className="agent-icon" type="button" title="코드 복사" aria-label={status === "copied" ? "복사 완료" : "코드 복사"} onClick={copy}>
+        {status === "copied" ? <Check size={14} /> : <Copy size={14} />}
+      </button>
+    </header>
+    <pre><code data-language={info.split(/\s+/, 1)[0] || undefined}>{code}</code></pre>
+  </div>;
+}
+
+function MarkdownPreview({ content, basePath = "", chat = false }) {
+  const options = { basePath, chat };
   const lines = getPreviewLines(content);
   const blocks = [];
   let index = 0;
@@ -116,6 +147,7 @@ function MarkdownPreview({ content, basePath = "" }) {
 
     const fence = codeFencePattern.exec(line);
     if (fence) {
+      const start = index;
       const code = [];
       const marker = fence[1];
       const info = fence[2].trim();
@@ -123,7 +155,8 @@ function MarkdownPreview({ content, basePath = "" }) {
       index += 1;
       while (index < lines.length && !closesCodeFence(lines[index], marker)) code.push(lines[index++]);
       if (index < lines.length) index += 1;
-      blocks.push(<pre key={`code-${index}`}>
+      if (chat) blocks.push(<ChatCodeBlock key={`code-${start}`} info={info} code={code.join("\n")} />);
+      else blocks.push(<pre key={`code-${start}`}>
         {info && <span className="markdown-code-info">{info}</span>}
         <code data-language={language || undefined}>{code.join("\n")}</code>
       </pre>);
@@ -133,7 +166,7 @@ function MarkdownPreview({ content, basePath = "" }) {
     const heading = /^\s{0,3}(#{1,6})\s+(.+)$/.exec(line);
     if (heading) {
       const Heading = `h${heading[1].length}` as ElementType;
-      blocks.push(<Heading key={`heading-${index}`}>{renderInline(heading[2], `heading-${index}`, basePath)}</Heading>);
+      blocks.push(<Heading key={`heading-${index}`}>{renderInline(heading[2], `heading-${index}`, options)}</Heading>);
       index += 1;
       continue;
     }
@@ -143,7 +176,11 @@ function MarkdownPreview({ content, basePath = "" }) {
       const rows = [];
       index += 2;
       while (index < lines.length && lines[index].includes("|") && !codeFencePattern.test(lines[index])) rows.push(splitTableRow(lines[index++]));
-      blocks.push(<div className="markdown-preview-table-wrap" key={`table-${index}`}><table><thead><tr>{headers.map((cell, cellIndex) => <th key={cellIndex}>{renderInline(cell, `th-${index}-${cellIndex}`, basePath)}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{headers.map((_, cellIndex) => <td key={cellIndex}>{renderInline(row[cellIndex] || "", `td-${index}-${rowIndex}-${cellIndex}`, basePath)}</td>)}</tr>)}</tbody></table></div>);
+      blocks.push(<div className="markdown-preview-table-wrap" key={`table-${index}`}><table>
+        <thead><tr>{headers.map((cell, cellIndex) => <th key={cellIndex}>{renderInline(cell, `th-${index}-${cellIndex}`, options)}</th>)}</tr></thead>
+        <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{headers.map((_, cellIndex) =>
+          <td key={cellIndex}>{renderInline(row[cellIndex] || "", `td-${index}-${rowIndex}-${cellIndex}`, options)}</td>)}</tr>)}</tbody>
+      </table></div>);
       continue;
     }
 
@@ -156,7 +193,7 @@ function MarkdownPreview({ content, basePath = "" }) {
     if (/^\s*>/.test(line)) {
       const quote = [];
       while (index < lines.length && /^\s*>/.test(lines[index])) quote.push(lines[index++].replace(/^\s*>\s?/, ""));
-      blocks.push(<blockquote key={`quote-${index}`}>{quote.map((item, quoteIndex) => <span key={quoteIndex}>{renderInline(item, `quote-${index}-${quoteIndex}`, basePath)}{quoteIndex < quote.length - 1 && <br />}</span>)}</blockquote>);
+      blocks.push(<blockquote key={`quote-${index}`}>{quote.map((item, quoteIndex) => <span key={quoteIndex}>{renderInline(item, `quote-${index}-${quoteIndex}`, options)}{quoteIndex < quote.length - 1 && <br />}</span>)}</blockquote>);
       continue;
     }
 
@@ -172,16 +209,17 @@ function MarkdownPreview({ content, basePath = "" }) {
         index += 1;
       }
       const List = ordered ? "ol" : "ul";
-      blocks.push(<List key={`list-${index}`}>{items.map((item, itemIndex) => <li key={itemIndex}>{renderInline(item, `list-${index}-${itemIndex}`, basePath)}</li>)}</List>);
+      blocks.push(<List start={ordered ? Number(list[1]) : undefined} key={`list-${index}`}>{items.map((item, itemIndex) => <li key={itemIndex}>{renderInline(item, `list-${index}-${itemIndex}`, options)}</li>)}</List>);
       continue;
     }
 
     const paragraph = [];
     while (index < lines.length && lines[index].trim() && !startsBlock(lines, index)) paragraph.push(lines[index++]);
     if (!paragraph.length) paragraph.push(lines[index++]);
-    blocks.push(<p key={`paragraph-${index}`}>{paragraph.map((item, lineIndex) => <span key={lineIndex}>{renderInline(item, `paragraph-${index}-${lineIndex}`, basePath)}{lineIndex < paragraph.length - 1 && <br />}</span>)}</p>);
+    blocks.push(<p key={`paragraph-${index}`}>{paragraph.map((item, lineIndex) => <span key={lineIndex}>{renderInline(item, `paragraph-${index}-${lineIndex}`, options)}{lineIndex < paragraph.length - 1 && <br />}</span>)}</p>);
   }
 
+  if (chat) return <div className="markdown-rendered-preview agent-markdown">{blocks.length ? blocks : content}</div>;
   return <article className="markdown-rendered-preview">{blocks.length ? blocks : <p className="markdown-preview-empty">미리 볼 내용이 없습니다.</p>}</article>;
 }
 

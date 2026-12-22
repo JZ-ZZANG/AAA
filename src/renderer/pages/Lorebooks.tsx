@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ClipboardCopy, GripVertical, LibraryBig, Plus, Save, Table2, X } from "lucide-react";
 import { MarkdownTableDialog, findMarkdownTable, highlightLine } from "./Prompts";
 import { MarkdownEditor } from "../components/MarkdownEditor";
+import { useAgentDestination, useAgentEditor } from "../features/agent/ProjectAgent";
 import { TemplatePicker } from "../components/TemplatePicker";
 import { LorebookTemplateFolders } from "../components/LorebookTemplateFolders";
 import { DeleteConfirmModal } from "../components/Shell";
@@ -51,6 +52,18 @@ function Lorebooks({ project, sidebarCollapsed, api = null }) {
   const codeView = useRef(null);
   const tableSelection = useRef({ start: 0, end: 0 });
   const markdownEditor = useRef(null);
+
+  useAgentDestination("lorebook", !api && !loading, (id) => {
+    if (entriesRef.current.some((entry) => entry.id === id)) setSelectedId(id);
+    else setStatus("문서 없음");
+  });
+
+  useAgentEditor(() => {
+    const current = entriesRef.current.find((entry) => entry.id === selectedId);
+    const text = markdownEditor.current?.snapshot();
+    if (api || loading || !text || !current || current.projectId !== project.id) return null;
+    return { projectId: project.id, kind: "lorebook", id: current.id, title: current.title, keywords: current.keywords, ...text };
+  });
 
   function replaceEntries(nextEntries) {
     entriesRef.current = nextEntries;

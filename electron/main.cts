@@ -1,8 +1,13 @@
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, shell } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { Store } = require("./store.cjs");
+const { AgentStore } = require("./agent/store.cjs");
+const { AgentProfiles } = require("./agent/profiles.cjs");
+const { AgentChat, previewRequest } = require("./agent/chat.cjs");
+const { ProjectReadTools } = require("./agent/tools.cjs");
+const { AgentIssue, issueMessage } = require("./agent/errors.cjs");
 const { copyClassifiedAsset, renderRelativePath, IMAGE_EXTENSIONS, PROJECT_EXTENSIONS } = require("./classification.cjs");
 const { classificationCards, censorshipAssets, findPathRuleCollision, findPathRuleCollisionAsync, projectPathMatcher, projectPathRules, restorePathTemplate, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
 const { calculateAssetProgress } = require("./asset-progress.cjs");
@@ -42,6 +47,9 @@ protocol.registerSchemesAsPrivileged([
 const STARTUP_LOADING_PAGE = `data:text/html;charset=UTF-8,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0}body{display:grid;place-items:center;background:#f5f5f3}.startup-loader{position:relative;width:220px;height:4px;overflow:hidden;border-radius:999px;background:#deded9}.startup-loader::after{content:"";position:absolute;inset:0;width:42%;border-radius:inherit;background:#555;animation:loading 1.05s ease-in-out infinite}@keyframes loading{0%{transform:translateX(-110%)}100%{transform:translateX(350%)}}@media(prefers-color-scheme:dark){body{background:#1d1d1b}.startup-loader{background:#343432}.startup-loader::after{background:#aaa}}@media(prefers-reduced-motion:reduce){.startup-loader::after{animation-duration:1.8s}}</style></head><body><div class="startup-loader" role="progressbar" aria-label="불러오는 중"></div></body></html>`)}`;
 
 let store;
+let agentStore: import("./agent/store.cjs").AgentHistoryStore;
+let agentProfiles: import("./agent/profiles.cjs").ProfileStore;
+const agentChat = new AgentChat((input) => new ProjectReadTools(store, input.projectId, input.editor));
 let aiRuntime;
 const censorshipQueue = createCensorshipQueue();
 const assetOperations = new Map();
@@ -553,6 +561,7 @@ function normalizeGlobalBackup(payload) {
   });
   return {
     preferences: backupJsonValue(backupObject(root.preferences, "전역 설정"), "전역 설정", 1024 * 1024),
+    agent: root.agent === undefined ? undefined : backupObject(root.agent, "AI 에이전트 설정"),
     data: { templates, templateFolders }
   };
 }
@@ -571,8 +580,15 @@ function createGlobalBackupPayload(preferences, exportedAt = new Date().toISOStr
     appVersion: app.getVersion(),
     exportedAt,
     preferences,
+    agent: openAgentStore().backupSettings(profiles()),
     data: store.getGlobalBackupData()
   };
+}
+
+function serializeGlobalBackup(payload) {
+  const json = JSON.stringify(payload, null, 2);
+  if (Buffer.byteLength(json, "utf8") > MAX_GLOBAL_BACKUP_BYTES) throw new Error("설정 백업 용량 초과 (10MB)");
+  return json;
 }
 
 function backupTimestamp(createdAt = new Date()) {
@@ -610,7 +626,86 @@ function uniqueProjectArchiveName(projectName, usedNames) {
   return archiveName;
 }
 
+function openAgentStore() {
+  agentStore ??= new AgentStore(store.db, path.join(app.getPath("userData"), "agent.sqlite"));
+  return agentStore;
+}
+
+function handleAgent(channel, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    const frame = event.senderFrame;
+    const entry = app.isPackaged ? pathToFileURL(path.join(__dirname, "..", "dist", "index.html")).href : "http://localhost:5173/";
+    if (!frame || frame !== event.sender.mainFrame || frame.url.split(/[?#]/)[0] !== entry) {
+      return { error: "대화 기록 접근 거부" };
+    }
+    try {
+      return { value: await handler(event, ...args) };
+    } catch (error) {
+      const fallback = channel.startsWith("agent-history:") ? "대화 기록 처리 실패" :
+        channel === "agent:preferences" ? "에이전트 설정 조회 실패" : channel === "agent:save-preferences" ? "에이전트 설정 저장 실패" :
+        channel === "agent:save" ? "프로필 저장 실패" : channel === "agent:remove" ? "프로필 삭제 실패" :
+        channel === "agent:set-default-model" ? "기본 모델 저장 실패" :
+        channel === "agent:set-role-model" ? "역할별 모델 저장 실패" :
+        channel === "agent:clear-default-model" ? "기본 모델 해제 실패" :
+        channel === "agent:profiles" ? "프로필 조회 실패" : "대화 처리 실패";
+      return { error: issueMessage(error, fallback) };
+    }
+  });
+}
+
+function profiles() {
+  openAgentStore();
+  agentProfiles ??= new AgentProfiles(store.db, safeStorage);
+  return agentProfiles;
+}
+
+function agentId(value, label) {
+  if (typeof value !== "string" || !value.trim()) throw new AgentIssue(label + " ID 누락");
+  return value.trim();
+}
+
+function handleAgentHistory(name, handler) {
+  handleAgent(`agent-history:${name}`, (_event, projectId, ...args) => {
+    const id = agentId(projectId, "프로젝트");
+    if (!store.getProject(id)) throw new AgentIssue("프로젝트 없음");
+    return handler(openAgentStore(), id, ...args);
+  });
+}
+
 function registerIpc() {
+  handleAgent("agent:preferences", () => openAgentStore().preferences());
+  handleAgent("agent:preview", (_event, input, protocol, mode, withReferences) => previewRequest(input, protocol, mode, withReferences));
+  handleAgent("agent:save-preferences", (_event, input) => openAgentStore().savePreferences(input));
+  handleAgent("agent:profiles", () => profiles().list());
+  handleAgent("agent:set-default-model", (_event, id, modelId) => profiles().setDefaultModel(agentId(id, "프로필"), modelId));
+  handleAgent("agent:clear-default-model", () => profiles().clearDefaultModel());
+  handleAgent("agent:set-role-model", (_event, role, selection) => profiles().setRoleModel(role, selection));
+  handleAgent("agent:save", (_event, input, refresh) => profiles().save(input, refresh === true));
+  handleAgent("agent:remove", (_event, id) => profiles().remove(agentId(id, "프로필")));
+  handleAgent("agent:cancel", (event, scope) => agentChat.cancel(event.sender.id, scope));
+  handleAgent("agent:send", async (event, input) => {
+    const sender = event.sender;
+    const owner = sender.id;
+    const cancel = () => agentChat.cancel(owner, input);
+    sender.once("destroyed", cancel);
+    try {
+      await agentChat.run(owner, input, openAgentStore(), profiles(), (message) => {
+        if (!sender.isDestroyed()) sender.send("agent:event", message);
+      });
+    } finally {
+      sender.removeListener("destroyed", cancel);
+    }
+  });
+  handleAgentHistory("list", (history, id) => history.list(id));
+  handleAgentHistory("create", (history, id, title) => history.create(id, title));
+  handleAgentHistory("restore", (history, id) => history.restore(id));
+  handleAgentHistory("open", (history, id, sessionId) => history.open(id, agentId(sessionId, "대화")));
+  handleAgentHistory("rename", (history, id, sessionId, title) => history.rename(id, agentId(sessionId, "대화"), title));
+  handleAgentHistory("delete", (history, id, sessionId) => history.delete(id, agentId(sessionId, "대화")));
+  handleAgentHistory("delete-message", (history, id, sessionId, messageId) =>
+    history.deleteMessage(id, agentId(sessionId, "대화"), agentId(messageId, "메시지")));
+  handleAgentHistory("usage", (history, id, sessionId) => history.usage(id, agentId(sessionId, "대화")));
+
   ipcMain.handle("shell:open-external", (_event, url) => {
     const allowedUrls = new Set([
       "https://github.com/JZ-ZZANG/AAA",
@@ -629,7 +724,7 @@ function registerIpc() {
     });
     if (result.canceled || !result.filePath) return { canceled: true };
     const payload = createGlobalBackupPayload(preferences, exportedAt);
-    await fs.promises.writeFile(result.filePath, JSON.stringify(payload, null, 2), "utf8");
+    await fs.promises.writeFile(result.filePath, serializeGlobalBackup(payload), "utf8");
     return { canceled: false, filePath: result.filePath, summary: globalBackupSummary(payload.data) };
   });
   ipcMain.handle("data:full-backup", async (event, input) => {
@@ -640,11 +735,12 @@ function registerIpc() {
     });
     if (selection.canceled || !selection.filePaths[0]) return { canceled: true };
     const parentPath = path.resolve(selection.filePaths[0]);
+    const settings = serializeGlobalBackup(createGlobalBackupPayload(preferences));
     const outputPath = await createUniqueBackupFolder(parentPath);
     const projects = store.listProjects();
     const failures = [];
     let succeeded = 0;
-    await fs.promises.writeFile(path.join(outputPath, "settings.json"), JSON.stringify(createGlobalBackupPayload(preferences), null, 2), "utf8");
+    await fs.promises.writeFile(path.join(outputPath, "settings.json"), settings, "utf8");
     const usedNames = new Set();
     for (let index = 0; index < projects.length; index += 1) {
       const project = projects[index];
@@ -674,8 +770,10 @@ function registerIpc() {
     catch { throw new Error("백업 파일을 읽을 수 없거나 JSON 형식이 올바르지 않습니다."); }
     const backup = normalizeGlobalBackup(parsed);
     const summary = globalBackupSummary(backup.data);
-    store.appendGlobalBackupData(backup.data);
-    return { canceled: false, preferences: backup.preferences, summary };
+    // ATTACH는 전역 복구 트랜잭션을 시작하기 전에 끝낸다. 구버전 백업은 에이전트 설정을 유지한다.
+    const connections = backup.agent === undefined ? undefined : profiles();
+    store.appendGlobalBackupData(backup.data, connections ? () => agentStore.restoreSettings(connections, backup.agent) : undefined);
+    return { canceled: false, preferences: backup.preferences, summary, agentRestored: !!connections };
   });
   ipcMain.handle("updates:get-state", () => updateState);
   ipcMain.handle("updates:check", async () => {
@@ -927,6 +1025,7 @@ function registerIpc() {
     const projectId = requiredText(id, "프로젝트 ID");
     requireAssetsAvailable(projectId);
     if (titleOperations.has(projectId)) throw new Error("프로젝트 저장이 끝난 뒤 다시 시도해 주세요.");
+    if (!agentStore && fs.existsSync(path.join(app.getPath("userData"), "agent.sqlite"))) openAgentStore();
     return store.deleteProject(projectId);
   });
   ipcMain.handle("projects:preview-asset-renames", async (_event, input) => {
@@ -1445,6 +1544,11 @@ app.whenReady().then(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   const databasePath = path.join(app.getPath("userData"), "aaa.sqlite");
   store = new Store(databasePath);
+  try {
+    openAgentStore();
+  } catch (error) {
+    console.error("대화 기록 데이터베이스를 열 수 없습니다.", error);
+  }
   for (const job of store.listAssetRenameJobs()) {
     try { await recoverAssetRenames(store, job); }
     catch (error) {
@@ -1514,6 +1618,8 @@ app.whenReady().then(async () => {
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+
+app.on("will-quit", () => store?.close());
 
 app.on("before-quit", (event) => {
   if (renamingProjectId) {

@@ -1,6 +1,44 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
+async function invokeAgent(channel: string, ...args: unknown[]) {
+  const result = await ipcRenderer.invoke(channel, ...args).catch(() => ({ error: "에이전트 통신 실패" }));
+  if (result.error) throw new Error(result.error);
+  return result.value;
+}
+
+const agentHistory: import("./agent/contracts.cjs").AgentHistoryApi = {
+  list: (projectId) => invokeAgent("agent-history:list", projectId),
+  create: (projectId, title) => invokeAgent("agent-history:create", projectId, title),
+  open: (projectId, sessionId) => invokeAgent("agent-history:open", projectId, sessionId),
+  restore: (projectId) => invokeAgent("agent-history:restore", projectId),
+  rename: (projectId, sessionId, title) => invokeAgent("agent-history:rename", projectId, sessionId, title),
+  delete: (projectId, sessionId) => invokeAgent("agent-history:delete", projectId, sessionId),
+  deleteMessage: (projectId, sessionId, messageId) => invokeAgent("agent-history:delete-message", projectId, sessionId, messageId),
+  usage: (projectId, sessionId) => invokeAgent("agent-history:usage", projectId, sessionId)
+};
+
+const agent: import("./agent/contracts.cjs").AgentApi = {
+  preferences: () => invokeAgent("agent:preferences"),
+  preview: (input, protocol, mode, withReferences) => invokeAgent("agent:preview", input, protocol, mode, withReferences),
+  savePreferences: (input) => invokeAgent("agent:save-preferences", input),
+  profiles: () => invokeAgent("agent:profiles"),
+  setDefaultModel: (id, modelId) => invokeAgent("agent:set-default-model", id, modelId),
+  clearDefaultModel: () => invokeAgent("agent:clear-default-model"),
+  setRoleModel: (role, selection) => invokeAgent("agent:set-role-model", role, selection),
+  save: (input, refresh) => invokeAgent("agent:save", input, refresh),
+  remove: (id) => invokeAgent("agent:remove", id),
+  send: (request) => invokeAgent("agent:send", request),
+  cancel: (scope) => invokeAgent("agent:cancel", scope),
+  onEvent: (callback) => {
+    const listener = (_event, message) => callback(message);
+    ipcRenderer.on("agent:event", listener);
+    return () => ipcRenderer.removeListener("agent:event", listener);
+  }
+};
+
 contextBridge.exposeInMainWorld("aaa", {
+  agent,
+  agentHistory,
   chooseDirectory: () => ipcRenderer.invoke("dialog:choose-directory"),
   chooseModel: () => ipcRenderer.invoke("dialog:choose-model"),
   openDirectory: (directoryPath) => ipcRenderer.invoke("shell:open-directory", directoryPath),

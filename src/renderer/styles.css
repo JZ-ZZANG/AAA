@@ -1457,6 +1457,19 @@ input:focus, textarea:focus, select:focus {
    gap: 7px;
 }
 
+.delete-modal {
+   width: min(480px, calc(100vw - 48px));
+   margin: auto;
+   color: var(--text-main);
+   overflow-wrap: anywhere;
+   -webkit-app-region: no-drag;
+}
+
+.delete-modal::backdrop {
+   background: var(--bg-overlay);
+   backdrop-filter: blur(2px);
+}
+
 .delete-modal p {
    margin-bottom: 0;
    color: var(--text-muted);

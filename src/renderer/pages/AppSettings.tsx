@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, FolderArchive, Info, Keyboard, Palette, Plus, RectangleHorizontal, RectangleVertical, ShieldCheck, Square, Star, Trash2, Upload } from "lucide-react";
 import { DeleteConfirmModal, ShortcutInput, projectTabs } from "../components/Shell";
 import { ModelTargetsField } from "../features/censorship/ModelTargetsField";
+import { AgentSettings } from "../features/agent/AgentSettings";
+import { profilesChanged } from "../features/agent/profiles";
+import { MessagesSquare } from "lucide-react";
 import { DEFAULT_CENSORSHIP } from "../features/censorship/settings";
 import { publishCustomStickers } from "../features/stickers/custom-stickers";
 import { DEFAULT_STICKERS, normalizedStickerFavoriteIds, publishStickerFavoriteIds } from "../features/stickers/favorites";
@@ -24,6 +27,7 @@ const THUMBNAIL_OPTIONS = {
 
 const SETTINGS_TABS: Array<[string, string, any]> = [
   ["general", "일반", Palette],
+  ["agent", "AI 에이전트", MessagesSquare],
   ["censorship", "검열 설정", ShieldCheck],
   ["shortcuts", "단축키", Keyboard],
   ["data", "데이터", FolderArchive],
@@ -120,8 +124,8 @@ function SizeSlider({ id, values, unit, value, onChange, defer = false }) {
   );
 }
 
-function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate, onInstallUpdate, onDataRestored }) {
-  const [activeTab, setActiveTab] = useState("general");
+function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate, onInstallUpdate, onDataRestored, initialTab = "general" }) {
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [dataBusy, setDataBusy] = useState(false);
   const [dataStatus, setDataStatus] = useState(null);
   const [customStickers, setCustomStickers] = useState([]);
@@ -254,8 +258,9 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
       writeStoredPreferences(nextPreferences);
       onChange(nextPreferences);
       publishStickerFavoriteIds(nextPreferences.stickers.favoriteEmojiIds);
+      if (result.agentRestored) window.dispatchEvent(new Event(profilesChanged));
       onDataRestored?.();
-      setDataStatus({ type: "success", text: "기존 데이터에 백업 항목을 추가했습니다." });
+      setDataStatus({ type: "success", text: "설정을 복구하고 템플릿을 추가했습니다." });
     } catch (error) {
       setDataStatus({ type: "error", text: error.message });
     } finally {
@@ -299,10 +304,16 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
       <header className="settings-page-heading"><h1>설정</h1><button className="modal-close" aria-label="닫기" onClick={onBack}>×</button></header>
       <div className="app-settings-layout">
         <aside className="app-settings-sidebar" aria-label="설정 항목">
-          {SETTINGS_TABS.map(([value, label, Icon]) => <button className={activeTab === value ? "active" : ""} key={value} onClick={() => setActiveTab(value)}><Icon size={18} /><span>{label}</span></button>)}
+          {SETTINGS_TABS.map(([value, label, Icon]) => (
+            <button className={activeTab === value ? "active" : ""} key={value} onClick={() => setActiveTab(value)}>
+              <Icon size={18} /><span>{label}</span>
+              {value === "agent" && <span className="agent-beta">Beta</span>}
+            </button>
+          ))}
         </aside>
 
         <main className="app-settings-list">
+          {activeTab === "agent" && <AgentSettings />}
           {activeTab === "general" && <>
             <section className="app-setting-section"><div><h2>테마</h2></div><div className="choice-buttons">{[["system", "시스템"], ["light", "라이트"], ["dark", "다크"]].map(([value, label]) => <button className={preferences.theme === value ? "active" : ""} key={value} onClick={() => onChange({ ...preferences, theme: value })}>{label}</button>)}</div></section>
             <section className="app-setting-section">
@@ -392,7 +403,7 @@ function AppSettings({ preferences, onChange, onBack, updateState, onCheckUpdate
 
           {activeTab === "data" && <div className="data-settings-page">
             <section className="app-setting-section data-setting-section"><div><h2>전체 백업</h2></div><div className="data-setting-action"><div className="data-setting-description"><p>설정 JSON과 모든 프로젝트를 각각 개별 ZIP 파일로 저장합니다.</p><p>프로젝트는 개별 복구 기능으로 하나씩 복구할 수 있습니다.</p></div><button className="primary-button button-with-icon data-setting-button" disabled={dataBusy} onClick={fullBackup}><FolderArchive size={16} />전체 백업</button></div></section>
-            <section className="app-setting-section data-setting-section"><div><h2>설정 백업</h2></div><div className="data-setting-action"><p>기본 설정과 템플릿 설정을 JSON 파일로 저장합니다.</p><button className="primary-button button-with-icon data-setting-button" disabled={dataBusy} onClick={backupData}><Download size={16} />설정 백업</button></div></section>
+            <section className="app-setting-section data-setting-section"><div><h2>설정 백업</h2></div><div className="data-setting-action"><p>기본 설정, 템플릿, AI 에이전트 설정을 JSON 파일로 저장합니다. API 키와 대화 기록은 제외합니다.</p><button className="primary-button button-with-icon data-setting-button" disabled={dataBusy} onClick={backupData}><Download size={16} />설정 백업</button></div></section>
             <section className="app-setting-section data-setting-section"><div><h2>설정 복구</h2></div><div className="data-setting-action"><p>JSON파일을 통해 설정을 복구합니다.</p><button className="outline-button button-with-icon data-setting-button" disabled={dataBusy} onClick={restoreData}><Upload size={16} />설정 복구</button></div></section>
             <div className="data-settings-status-area"><p className={`data-settings-status ${dataStatus?.type || "idle"}`} role="status" title={dataStatus?.text || ""}>{dataStatus?.text || ""}</p></div>
           </div>}

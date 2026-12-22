@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BookOpen, Clapperboard, Copy, FileText, FolderOpen, Home as HomeIcon, Images, LibraryBig, MessagesSquare, Minus, PackageOpen, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, ScanEye, Settings, ShieldCheck, Square, Wrench, X } from "lucide-react";
 import { shortcutFromEvent, wheelShortcutFromEvent } from "../preferences/shortcuts";
 
@@ -78,7 +79,27 @@ function Modal({ onClose, onCreated }) {
 }
 
 function DeleteConfirmModal({ title, target, busy = false, confirmDisabled = false, onClose, onConfirm, children = null }) {
-  return <div className="modal-backdrop"><section className="modal delete-modal"><div className="modal-heading"><h2>{title}</h2><button className="modal-close icon-button" aria-label="닫기" disabled={busy} onClick={onClose}><X size={18} /></button></div><p><strong>{target}</strong><span>이 항목을 삭제하시겠습니까?</span><span>이 작업은 되돌릴 수 없습니다.</span></p>{children}<div className="modal-actions"><button className="text-button" disabled={busy} onClick={onClose}>취소</button><button className="danger-button" disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? "삭제 중…" : "삭제"}</button></div></section></div>;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  return createPortal(<dialog ref={dialog} className="modal delete-modal" aria-label={title}
+    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); if (!busy) onClose(); }}
+    onKeyDown={(event) => event.stopPropagation()}>
+    <div className="modal-heading">
+      <h2>{title}</h2>
+      <button type="button" className="modal-close icon-button" aria-label="닫기" disabled={busy} onClick={onClose}><X size={18} /></button>
+    </div>
+    <p><strong>{target}</strong><span>이 항목을 삭제하시겠습니까?</span><span>이 작업은 되돌릴 수 없습니다.</span></p>
+    {children}
+    <div className="modal-actions">
+      <button type="button" className="text-button" disabled={busy} onClick={onClose}>취소</button>
+      <button type="button" className="danger-button" disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? "삭제 중…" : "삭제"}</button>
+    </div>
+  </dialog>, document.body);
 }
 
 export const projectTabs = [

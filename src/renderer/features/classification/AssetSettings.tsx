@@ -428,8 +428,6 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
         <div className="token-list">{pathRuleTokens(draft.tags).map(({ token, name }) =>
           <button type="button" key={token} onClick={() => insertToken(name)}>{name}</button>
         )}</div>
-
-        {draft.savePath && <p>저장하면 등록한 타이틀 이미지는 에셋 위치의 title 폴더로 이동합니다.</p>}
         {message && <p className={message === "저장됨" || message.endsWith("갱신됨") || message.endsWith("변경하고 저장했습니다.") ? "success" : "error"}>{message}</p>}
         <button className="primary-button full" disabled={saving || !draft.savePath} onClick={save}>{saving ? "저장 중" : project.savePath ? "설정 저장" : "에셋 활성화"}</button>
       </section>

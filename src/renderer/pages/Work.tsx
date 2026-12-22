@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ClipboardCopy, FolderOpen, Plus, Trash2, X } from "lucide-react";
 import { MarkdownEditor } from "../components/MarkdownEditor";
+import { useAgentEditor } from "../features/agent/ProjectAgent";
 import { DeleteConfirmModal } from "../components/Shell";
 
 function Work({ project, onSaved }) {
@@ -14,6 +15,14 @@ function Work({ project, onSaved }) {
   const loaded = useRef(false);
   const saveTimer = useRef(null);
   const workRef = useRef(work);
+  const markdownEditor = useRef(null);
+
+  useAgentEditor(() => {
+    const { projectId, projectName, tags, characterPreference, ageRating } = workRef.current;
+    const text = markdownEditor.current?.snapshot();
+    if (!loaded.current || !text || projectId !== project.id) return null;
+    return { projectId, kind: "work", projectName, tags, characterPreference, ageRating, ...text };
+  });
   const titleSlots = images.length ? images : [{ id: "", position: 0, sourceName: "", savedPath: "", createdAt: "" }];
 
   async function loadTitleSlots() {
@@ -122,7 +131,7 @@ function Work({ project, onSaved }) {
       <div className="work-section work-audience-section"><h2>이용자 설정</h2><div className="work-audience-options">{[["전체 이용가", "SAFE"], ["미성년자 이용불가", "UNSAFE"]].map(([label, value]) => <button className={work.ageRating === value ? "active" : ""} key={value} onClick={() => updateWork({ ageRating: value })}>{label}</button>)}</div></div>
       <div className="work-section"><h2>태그</h2><div className="work-tag-add"><input value={tagInput} onChange={(event) => setTagInput(event.target.value.replaceAll(",", ""))} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addTag(); } }} placeholder="태그 입력" /><button className="outline-button" onClick={addTag}>추가</button></div><div className="lorebook-keyword-list">{work.tags.map((tag) => <span className="lorebook-keyword" key={tag}>{tag}<button aria-label={`${tag} 삭제`} onClick={() => updateWork({ tags: work.tags.filter((item) => item !== tag) })}><X size={13} /></button></span>)}</div></div>
     </div>
-    <div className="work-section work-introduction-section"><div className="work-section-heading"><h2>소개 글</h2><button className="outline-button editor-icon-button" aria-label="복사" data-tooltip="복사" onClick={copyIntroduction}><ClipboardCopy size={17} /></button></div><MarkdownEditor value={work.introduction} onChange={(introduction) => updateWork({ introduction })} /></div>
+    <div className="work-section work-introduction-section"><div className="work-section-heading"><h2>소개 글</h2><button className="outline-button editor-icon-button" aria-label="복사" data-tooltip="복사" onClick={copyIntroduction}><ClipboardCopy size={17} /></button></div><MarkdownEditor ref={markdownEditor} value={work.introduction} onChange={(introduction) => updateWork({ introduction })} /></div>
     {deleteTarget && <DeleteConfirmModal title={deleteTarget.mode === "slot" ? "타이틀 블록 삭제" : "타이틀 이미지 삭제"} target={deleteTarget.slot.sourceName || `Title${String(Number(deleteTarget.slot.position) + 1).padStart(3, "0")}`} busy={deleting} onClose={() => setDeleteTarget(null)} onConfirm={confirmDelete} />}
   </section>;
 }

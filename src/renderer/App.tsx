@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityBar, Modal, DeleteConfirmModal, ToolList, projectTabs, useWorkspaceTabs } from "./components/Shell";
+import { ProjectAgentProvider } from "./features/agent/ProjectAgent";
+import { AgentPanel } from "./features/agent/AgentPanel";
 import { flushCensorEdits } from "./features/censorship/edit-flushers";
 import { withProjectCensorshipDefaults } from "./features/censorship/settings";
 import { Home, ProjectList } from "./pages/Home";
@@ -18,7 +20,7 @@ export default function App() {
   const [overview, setOverview] = useState("home");
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState<boolean | "agent">(false);
   const [tool, setTool] = useState<string | null>(null);
   const [globalDataVersion, setGlobalDataVersion] = useState(0);
   const [aiRunning, setAiRunning] = useState(false);
@@ -178,19 +180,21 @@ export default function App() {
   } else if (project) {
     const classificationArea = preferences.classificationAreas?.[project.id] || {};
     page = (
-      <ProjectPage
-        key={project.id}
-        project={project}
-        workspace={projectWorkspace}
-        onProjectChanged={updateProject}
-        classificationLayout={{
-          columns: preferences.columns,
-          ratio: preferences.ratio,
-          sidebarTagIds: classificationArea.sidebarTagIds,
-          topbarTagIds: classificationArea.topbarTagIds
-        }}
-        onClassificationLayoutChange={(layout) => updateClassificationLayout(project.id, layout)}
-      />
+      <ProjectAgentProvider key={project.id} projectId={project.id} setTab={projectWorkspace.setTab}>
+        <ProjectPage
+          project={project}
+          workspace={projectWorkspace}
+          onProjectChanged={updateProject}
+          classificationLayout={{
+            columns: preferences.columns,
+            ratio: preferences.ratio,
+            sidebarTagIds: classificationArea.sidebarTagIds,
+            topbarTagIds: classificationArea.topbarTagIds
+          }}
+          onClassificationLayoutChange={(layout) => updateClassificationLayout(project.id, layout)}
+        />
+        <AgentPanel onSettings={() => setShowSettings("agent")} />
+      </ProjectAgentProvider>
     );
   } else if (overview === "tools") {
     page = <ToolList onTool={(toolId) => navigate({ toolId })} />;
@@ -226,6 +230,7 @@ export default function App() {
       {page}
       {showSettings && (
         <AppSettings
+          initialTab={showSettings === "agent" ? "agent" : "general"}
           preferences={preferences}
           onChange={setPreferences}
           onBack={() => setShowSettings(false)}

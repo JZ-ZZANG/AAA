@@ -111,7 +111,16 @@ const MarkdownEditor = forwardRef<any, any>(function MarkdownEditor({ value, onC
   }
 
   function openTableDialog() { const input = editorInput.current; tableSelection.current = input ? { start: input.selectionStart, end: input.selectionEnd } : { start: value.length, end: value.length }; setTableDialog({}); }
-  useImperativeHandle(ref, () => ({ openTableDialog, focus: () => editorInput.current?.focus() }), [value]);
+  useImperativeHandle(ref, () => ({
+    openTableDialog,
+    focus: () => editorInput.current?.focus(),
+    snapshot: () => {
+      const input = editorInput.current;
+      if (!input) return null;
+      const { selectionStart: start, selectionEnd: end, value: content } = input;
+      return { content, selection: end > start ? { start, end } : null };
+    }
+  }), [value]);
 
   function insertMarkdownTable(headers, rows) {
     const { start, end } = tableSelection.current;

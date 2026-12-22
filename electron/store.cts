@@ -208,20 +208,28 @@ class Store {
     return true;
   }
 
-  getProject(id) {
-    const project = this.db.prepare("SELECT id, name, save_path AS savePath, asset_folder_version AS assetFolderVersion, updated_at AS updatedAt, external_tracking AS externalTracking, censorship_config AS censorshipConfig FROM projects WHERE id = ?").get(id);
-    if (!project) return null;
-    project.externalTracking = Boolean(project.externalTracking);
-    try { project.censorshipConfig = JSON.parse(project.censorshipConfig || "{}"); } catch { project.censorshipConfig = {}; }
+  hasProject(id: string) {
+    return !!this.db.prepare("SELECT 1 FROM projects WHERE id = ?").get(id);
+  }
+
+  listAssetTags(id: string) {
     const tags = this.db.prepare("SELECT id, name, group_breaks AS groupBreaks FROM tags WHERE project_id = ? ORDER BY position").all(id);
     const valueStatement = this.db.prepare("SELECT id, label, value FROM tag_values WHERE tag_id = ? ORDER BY position");
-    project.tags = tags.map((tag) => ({ ...tag, groupBreaks: JSON.parse(tag.groupBreaks), values: valueStatement.all(tag.id).map((item) => {
+    return tags.map((tag) => ({ ...tag, groupBreaks: JSON.parse(tag.groupBreaks), values: valueStatement.all(tag.id).map((item) => {
       if (item.label) return item;
       const separator = item.value.indexOf("=");
       return separator > 0
         ? { ...item, label: item.value.slice(0, separator).trim(), value: item.value.slice(separator + 1).trim() }
         : { ...item, label: item.value };
     }) }));
+  }
+
+  getProject(id) {
+    const project = this.db.prepare("SELECT id, name, save_path AS savePath, asset_folder_version AS assetFolderVersion, updated_at AS updatedAt, external_tracking AS externalTracking, censorship_config AS censorshipConfig FROM projects WHERE id = ?").get(id);
+    if (!project) return null;
+    project.externalTracking = Boolean(project.externalTracking);
+    try { project.censorshipConfig = JSON.parse(project.censorshipConfig || "{}"); } catch { project.censorshipConfig = {}; }
+    project.tags = this.listAssetTags(id);
     const pathRule = this.db.prepare("SELECT * FROM path_rules WHERE project_id = ?").get(id);
     project.pathTemplate = pathRule?.template || "";
     if (pathRule?.bindings && project.pathTemplate.includes("{slot:")) {
@@ -290,6 +298,16 @@ class Store {
 
   listPrompts(projectId) {
     return this.db.prepare("SELECT p.id, p.project_id AS projectId, p.title, p.folder_id AS folderId, f.name AS folderName, p.position, p.created_at AS createdAt, p.updated_at AS updatedAt FROM prompts p LEFT JOIN project_entry_folders f ON f.id = p.folder_id AND f.project_id = p.project_id AND f.type = 'prompt' WHERE p.project_id = ? ORDER BY p.position ASC, p.created_at ASC").all(projectId).map((entry) => ({ ...entry, folderId: entry.folderId || "", folderName: entry.folderName || "", position: Number(entry.position) }));
+  }
+
+  *iterateProjectEntries(projectId: string, kind: "prompt" | "situation" | "lorebook") {
+    const table = { prompt: "prompts", situation: "situations", lorebook: "lorebooks" }[kind];
+    const keywords = kind === "lorebook" ? "keywords" : "NULL AS keywords";
+    const rows = this.db.prepare(`SELECT id, title, content, ${keywords} FROM ${table}
+      WHERE project_id = ? ORDER BY position, created_at, id`).iterate(projectId);
+    for (const row of rows) {
+      yield { id: row.id, title: row.title, content: row.content, keywords: parseLorebookKeywords(row.keywords) };
+    }
   }
 
   getPrompt(id) {
@@ -446,7 +464,7 @@ class Store {
     return { templates, templateFolders };
   }
 
-  appendGlobalBackupData(data) {
+  appendGlobalBackupData(data, restoreAgentSettings?: () => void) {
     const now = new Date().toISOString();
     const folderIds = new Map();
     const folderPositions = new Map(["prompt", "situation", "lorebook"].map((type) => [type, Number(this.db.prepare("SELECT COALESCE(MAX(position), -1) AS position FROM template_folders WHERE type = ?").get(type).position) + 1]));
@@ -467,6 +485,7 @@ class Store {
         insertTemplate.run(crypto.randomUUID(), entry.type, entry.title, folderId, JSON.stringify(entry.keywords), entry.content, templatePositions.get(entry.type), now, now);
         templatePositions.set(entry.type, templatePositions.get(entry.type) + 1);
       }
+      restoreAgentSettings?.();
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -847,5 +866,8 @@ class Store {
     this.db.close();
   }
 }
+
+export type AgentReadStore = Pick<Store, "hasProject" | "getWork" | "listPrompts" | "getPrompt" |
+  "listSituations" | "getSituation" | "listLorebooks" | "getLorebook" | "listAssetTags" | "iterateProjectEntries">;
 
 module.exports = { Store };
