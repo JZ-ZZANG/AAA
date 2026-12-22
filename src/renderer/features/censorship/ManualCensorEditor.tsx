@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Brush, Check, Circle, Droplet, Eraser, Eye, Grid3X3, Minus, MoveDiagonal2, PaintBucket, Plus, Redo2, RefreshCcw, RotateCw, SlidersHorizontal, Square, SquareDashed, Star, Sticker, Trash2, Undo2, WandSparkles } from "lucide-react";
 import { DeleteConfirmModal } from "../../components/Shell";
 import { matchesInputShortcut, savedCensorShortcuts } from "../../preferences/shortcuts";
@@ -26,6 +26,7 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
   const setHardness = (value) => updateEditorSetting("hardness", value);
   const setOpacity = (value) => updateEditorSetting("opacity", value);
   const [zoom, setZoom] = useState(100);
+  const previousZoom = useRef(100);
   const [fittedSize, setFittedSize] = useState({ width: 0, height: 0 });
   const [drawing, setDrawing] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
@@ -217,7 +218,23 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
     for (const [type, handler] of listeners) area.addEventListener(type, handler, true);
     return () => { for (const [type, handler] of listeners) area.removeEventListener(type, handler, true); };
   }, []);
-  useEffect(() => { const canvas = canvasRef.current; if (!canvas || !fittedSize.width) return; canvas.style.width = `${fittedSize.width * zoom / 100}px`; canvas.style.height = `${fittedSize.height * zoom / 100}px`; }, [zoom, fittedSize]);
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !fittedSize.width) return;
+    const area = canvas.closest(".editor-canvas");
+    // 여백이 바뀌어도 작업 영역 중앙에 있던 이미지 지점을 유지한다.
+    const scale = zoom / previousZoom.current;
+    const offsetX = area.scrollLeft - (area.scrollWidth - area.clientWidth) / 2;
+    const offsetY = area.scrollTop - (area.scrollHeight - area.clientHeight) / 2;
+    canvas.style.width = `${fittedSize.width * zoom / 100}px`;
+    canvas.style.height = `${fittedSize.height * zoom / 100}px`;
+    area.classList.toggle("zoomed", zoom > 100);
+    if (embedded) {
+      area.scrollLeft = (area.scrollWidth - area.clientWidth) / 2 + offsetX * scale;
+      area.scrollTop = (area.scrollHeight - area.clientHeight) / 2 + offsetY * scale;
+    }
+    previousZoom.current = zoom;
+  }, [zoom, fittedSize, embedded]);
   useEffect(() => {
     if (!brushSettingsOpen && !methodMenuOpen && !stickerMenuOpen) return undefined;
     const closeOnOutsidePointer = (event) => {
@@ -1158,18 +1175,20 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
     <div className="editor-canvas">
       {loadStatus !== "ready" && <div className={`censor-load-state ${loadStatus}`}><strong>{loadStatus === "loading" ? "이미지 불러오는 중…" : "이미지를 불러오지 못했습니다."}</strong>{loadMessage && <p>{loadMessage}</p>}{loadStatus === "error" && <button className="outline-button" onClick={() => setLoadVersion((value) => value + 1)}>다시 시도</button>}</div>}
       {loadStatus === "ready" && loadMessage && <div className="censor-load-warning">{loadMessage}<button className="text-button" onClick={() => setLoadVersion((value) => value + 1)}>다시 시도</button></div>}
-      <div className="canvas-stage" style={{ visibility: loadStatus === "ready" ? "visible" : "hidden" }}>
-        <canvas className={areaToolActive ? "area-tool-active" : stickerToolActive ? "sticker-tool-active" : ""} ref={canvasRef} onContextMenu={(event) => event.preventDefault()} onPointerDown={start} onPointerMove={movePointer} onPointerEnter={updateCursor} onPointerLeave={() => setCursor({ ...cursor, visible: false })} onPointerUp={endStroke} onPointerCancel={cancelStroke} onLostPointerCapture={finishQuickStroke} />
-        {areaPreview && <span className={`area-draw-preview ${shape}`} style={areaPreview} />}
-        {stickerPreview && <img className="sticker-draw-preview" src={stickerPreview.src} alt="" style={stickerPreview.style} />}
-        {!showOriginalPreview && stickerTransformPreview && stickerTransformStyle && <div className="sticker-transform-preview" style={stickerTransformStyle} role="group" aria-label="배치 중인 스티커" onPointerDown={(event) => startStickerTransform(event, "move")} onPointerMove={updateStickerTransform} onPointerUp={finishStickerTransform} onPointerCancel={finishStickerTransform}>
-          <img src={stickerTransformPreview.src} alt="" />
-          <button type="button" className="sticker-transform-handle rotate" aria-label="스티커 회전" data-tooltip="회전" onPointerDown={(event) => startStickerTransform(event, "rotate")} onPointerMove={updateStickerTransform} onPointerUp={finishStickerTransform} onPointerCancel={finishStickerTransform}><RotateCw size={12} /></button>
-          <button type="button" className="sticker-transform-handle resize" aria-label="스티커 크기 조절" data-tooltip="크기 조절" onPointerDown={(event) => startStickerTransform(event, "resize")} onPointerMove={updateStickerTransform} onPointerUp={finishStickerTransform} onPointerCancel={finishStickerTransform}><MoveDiagonal2 size={12} /></button>
-        </div>}
-        <canvas className={`original-preview-canvas ${showOriginalPreview ? "visible" : ""}`} ref={originalPreviewRef} aria-hidden="true" />
-        {quickToolActive && <canvas className="quick-selection-preview" ref={quickSelection.previewRef} aria-hidden="true" />}
-        <span className={`brush-preview ${shape}`} style={{ display: cursor.visible && !showOriginalPreview && !areaToolActive && !stickerToolActive && !areaPreview && !stickerPreview ? "block" : "none", width: cursor.size, height: cursor.size, left: cursor.x, top: cursor.y, background: !quickToolActive && mode === "brush" && tool === "solid" ? `${color}${Math.round(opacity * 2.55).toString(16).padStart(2, "0")}` : "transparent" }} />
+      <div className="canvas-pan-space">
+        <div className="canvas-stage" style={{ visibility: loadStatus === "ready" ? "visible" : "hidden" }}>
+          <canvas className={areaToolActive ? "area-tool-active" : stickerToolActive ? "sticker-tool-active" : ""} ref={canvasRef} onContextMenu={(event) => event.preventDefault()} onPointerDown={start} onPointerMove={movePointer} onPointerEnter={updateCursor} onPointerLeave={() => setCursor({ ...cursor, visible: false })} onPointerUp={endStroke} onPointerCancel={cancelStroke} onLostPointerCapture={finishQuickStroke} />
+          {areaPreview && <span className={`area-draw-preview ${shape}`} style={areaPreview} />}
+          {stickerPreview && <img className="sticker-draw-preview" src={stickerPreview.src} alt="" style={stickerPreview.style} />}
+          {!showOriginalPreview && stickerTransformPreview && stickerTransformStyle && <div className="sticker-transform-preview" style={stickerTransformStyle} role="group" aria-label="배치 중인 스티커" onPointerDown={(event) => startStickerTransform(event, "move")} onPointerMove={updateStickerTransform} onPointerUp={finishStickerTransform} onPointerCancel={finishStickerTransform}>
+            <img src={stickerTransformPreview.src} alt="" />
+            <button type="button" className="sticker-transform-handle rotate" aria-label="스티커 회전" data-tooltip="회전" onPointerDown={(event) => startStickerTransform(event, "rotate")} onPointerMove={updateStickerTransform} onPointerUp={finishStickerTransform} onPointerCancel={finishStickerTransform}><RotateCw size={12} /></button>
+            <button type="button" className="sticker-transform-handle resize" aria-label="스티커 크기 조절" data-tooltip="크기 조절" onPointerDown={(event) => startStickerTransform(event, "resize")} onPointerMove={updateStickerTransform} onPointerUp={finishStickerTransform} onPointerCancel={finishStickerTransform}><MoveDiagonal2 size={12} /></button>
+          </div>}
+          <canvas className={`original-preview-canvas ${showOriginalPreview ? "visible" : ""}`} ref={originalPreviewRef} aria-hidden="true" />
+          {quickToolActive && <canvas className="quick-selection-preview" ref={quickSelection.previewRef} aria-hidden="true" />}
+          <span className={`brush-preview ${shape}`} style={{ display: cursor.visible && !showOriginalPreview && !areaToolActive && !stickerToolActive && !areaPreview && !stickerPreview ? "block" : "none", width: cursor.size, height: cursor.size, left: cursor.x, top: cursor.y, background: !quickToolActive && mode === "brush" && tool === "solid" ? `${color}${Math.round(opacity * 2.55).toString(16).padStart(2, "0")}` : "transparent" }} />
+        </div>
       </div>
     </div>
   </section>;

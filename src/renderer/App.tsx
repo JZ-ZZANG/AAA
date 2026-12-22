@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityBar, Modal, DeleteConfirmModal, ToolList, projectTabs, useWorkspaceTabs } from "./components/Shell";
+import { FindShortcutContext } from "./components/PromptFind";
 import { ProjectAgentProvider } from "./features/agent/ProjectAgent";
 import { AgentPanel } from "./features/agent/AgentPanel";
 import { flushCensorEdits } from "./features/censorship/edit-flushers";
@@ -227,7 +228,7 @@ export default function App() {
         onTools={() => navigate({ destination: "tools" })}
         onSettings={() => setShowSettings(true)}
       />
-      {page}
+      <FindShortcutContext.Provider value={preferences.findShortcuts}>{page}</FindShortcutContext.Provider>
       {showSettings && (
         <AppSettings
           initialTab={showSettings === "agent" ? "agent" : "general"}

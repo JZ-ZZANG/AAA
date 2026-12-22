@@ -3,6 +3,7 @@ import { ArrowUp, Bot, Check, ChevronDown, Copy, RefreshCw, Square, Trash2 } fro
 import type { AgentMessage, AgentRequestScope, AgentSession, EntryKind, ProjectReference } from "../../../../electron/agent/contracts.cjs";
 import { DeleteConfirmModal } from "../../components/Shell";
 import { AgentAnswer } from "./AgentAnswer";
+import { AgentHistoryFind } from "./AgentHistoryFind";
 import { sessionUsage } from "./usage";
 import { LookupHistory, ReferenceChips, ReferencePicker } from "./AgentReferences";
 import { hasDocument, progressLabel } from "./references";
@@ -41,7 +42,7 @@ function SessionPicker({ projectId, session, disabled, onSelect, onDelete }: {
     if (id !== session?.id) onSelect(id);
   }
 
-  return <header className="agent-sessions"
+  return <header className="agent-session-picker"
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={(event) => { if (event.key === "Escape") dismiss(); }}>
     <button className="agent-session-trigger" ref={trigger} aria-expanded={open} disabled={disabled}
@@ -254,8 +255,11 @@ export function AgentPanel({ onSettings }: { onSettings: () => void }) {
           setWidth(actualWidth);
           localStorage.setItem("aaa-agent-width", String(actualWidth));
         }} />
-      <SessionPicker projectId={projectId} session={conversation?.session} disabled={busy || restoring || changingSession || !!deleteTarget}
-        onSelect={changeSession} onDelete={setDeleteTarget} />
+      <div className="agent-sessions">
+        <SessionPicker projectId={projectId} session={conversation?.session} disabled={busy || restoring || changingSession || !!deleteTarget}
+          onSelect={changeSession} onDelete={setDeleteTarget} />
+        <AgentHistoryFind key={draftKey} feed={feed} messages={messages} />
+      </div>
       <div className="agent-feed" ref={feed} onScroll={(event) => {
         const el = event.currentTarget;
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
@@ -266,7 +270,7 @@ export function AgentPanel({ onSettings }: { onSettings: () => void }) {
           const question = questions.get(message.requestId);
           const lastInGroup = messages[index + 1]?.requestId !== message.requestId;
           return <Fragment key={message.id}>
-            <article className={"agent-" + message.role}>
+            <article className={"agent-" + message.role} data-message-id={message.id}>
               <header>{message.role === "assistant" && <small>{(message.model.profileName || message.model.providerId) + " · " + message.model.modelId}</small>}
                 <span className="agent-message-actions">
                   {question && lastInGroup && <button className="agent-icon" disabled={busy || changingSession || !choice}
@@ -280,7 +284,7 @@ export function AgentPanel({ onSettings }: { onSettings: () => void }) {
               {message.role === "assistant" ? <LookupHistory items={message.lookups} open={visit} /> :
                 <ReferenceChips items={message.references} open={visit} />}
               {message.role === "assistant" ? <AgentAnswer content={message.content} message={message}
-                cumulative={message === lastAnswer ? cumulative : undefined} /> : <div>{message.content}</div>}
+                cumulative={message === lastAnswer ? cumulative : undefined} /> : <div className="agent-question-text">{message.content}</div>}
             </article>
             {lastInGroup && conversation.regenerating === message.requestId && progress}
           </Fragment>;

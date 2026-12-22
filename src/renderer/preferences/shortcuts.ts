@@ -6,6 +6,26 @@ export const DEFAULT_SHORTCUTS = {
   tools: "F3",
   settings: "F12"
 };
+
+export const DEFAULT_FIND_SHORTCUTS = { find: "Ctrl+F", openReplace: "Ctrl+H" };
+
+export function findShortcutFromEvent(event) {
+  // 한글 입력 중에도 영문 키 위치로 단축키를 인식한다.
+  const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : event.key;
+  return shortcutFromEvent({ key, ctrlKey: event.ctrlKey || event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey });
+}
+
+export function validFindShortcut(value: string) {
+  if (typeof value !== "string" || ["Ctrl+S", "F3", "Shift+F3", "Ctrl+Alt+Enter"].includes(value)) return false;
+  return /^(Ctrl\+|(?:Shift\+)?Alt\+|(?:Shift\+)?F\d+$)/.test(value);
+}
+
+export function restoreFindShortcuts(saved, defaults = DEFAULT_FIND_SHORTCUTS) {
+  const find = validFindShortcut(saved?.find) ? saved.find : defaults.find;
+  const openReplace = validFindShortcut(saved?.openReplace) ? saved.openReplace : defaults.openReplace;
+  return find === openReplace ? { ...defaults } : { find, openReplace };
+}
+
 export const DEFAULT_CENSOR_SHORTCUTS = { previous: "Z", manualToggle: "X", next: "C", originalPreview: "Q", brushEraserToggle: "A", methodCycle: "S", shapeToggle: "D", sidebarToggle: "/", undo: "Ctrl+Z", redo: "Ctrl+Y", brushIncrease: "WheelUp", brushDecrease: "WheelDown", hardnessIncrease: "Ctrl+WheelUp", hardnessDecrease: "Ctrl+WheelDown", opacityIncrease: "Shift+WheelUp", opacityDecrease: "Shift+WheelDown", zoomIncrease: "Alt+WheelUp", zoomDecrease: "Alt+WheelDown" };
 
 export function shortcutFromEvent(event) {

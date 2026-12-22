@@ -7,7 +7,7 @@ function displayedShortcut(value) {
   return String(value || "").replaceAll("WheelUp", "Wheel↑").replaceAll("WheelDown", "Wheel↓");
 }
 
-function ShortcutInput({ value, onChange, allowWheel = false, ariaLabel = "단축키" }) {
+function ShortcutInput({ value, onChange, allowWheel = false, ariaLabel = "단축키", readShortcut = shortcutFromEvent }) {
   const [capturing, setCapturing] = useState(false);
   return <input
     className={capturing ? "shortcut-input-capturing" : ""}
@@ -21,9 +21,15 @@ function ShortcutInput({ value, onChange, allowWheel = false, ariaLabel = "단�
       event.preventDefault();
       event.stopPropagation();
       if (event.key === "Escape") { setCapturing(false); return; }
-      const shortcut = shortcutFromEvent(event);
+      const shortcut = readShortcut(event);
       if (!shortcut) return;
-      onChange(shortcut);
+      const error = onChange(shortcut);
+      if (typeof error === "string") {
+        event.currentTarget.setCustomValidity(error);
+        event.currentTarget.reportValidity();
+        event.currentTarget.setCustomValidity("");
+        return;
+      }
       setCapturing(false);
     }}
     onWheel={allowWheel ? (event) => {
@@ -78,7 +84,7 @@ function Modal({ onClose, onCreated }) {
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal"><div className="modal-heading"><h2>{restoreMode ? "기존 프로젝트 복원" : "새 프로젝트 생성"}</h2><button className="modal-close" onClick={onClose}>×</button></div><form className="project-create-form" onSubmit={submit}>{restoreMode ? <><label>프로젝트 압축파일<div className="directory-field"><input readOnly value={archivePath} placeholder="ZIP 파일을 선택해 주세요" /><button type="button" className="outline-button" onClick={chooseArchive}>파일 선택</button></div></label>{name && <label>복원할 프로젝트<input readOnly value={name} /></label>}{locationField}</> : <><label>프로젝트 이름<input autoFocus value={name} onChange={(event) => setName(event.target.value)} /></label></>}{error && <p className="error">{error}</p>}<div className="modal-actions"><button type="button" className="text-button" onClick={() => { setMode(null); setError(""); }}>이전</button><button className="primary-button" disabled={saving || !name.trim() || (restoreMode && (!savePath.trim() || !archivePath))}>{restoreMode ? "복원" : "생성"}</button></div></form></section></div>;
 }
 
-function DeleteConfirmModal({ title, target, busy = false, confirmDisabled = false, onClose, onConfirm, children = null }) {
+function ConfirmModal({ title, target, message, action, busy = false, confirmDisabled = false, onClose, onConfirm, children = null }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -93,13 +99,17 @@ function DeleteConfirmModal({ title, target, busy = false, confirmDisabled = fal
       <h2>{title}</h2>
       <button type="button" className="modal-close icon-button" aria-label="닫기" disabled={busy} onClick={onClose}><X size={18} /></button>
     </div>
-    <p><strong>{target}</strong><span>이 항목을 삭제하시겠습니까?</span><span>이 작업은 되돌릴 수 없습니다.</span></p>
+    <p><strong>{target}</strong><span>{message}</span><span>이 작업은 되돌릴 수 없습니다.</span></p>
     {children}
     <div className="modal-actions">
       <button type="button" className="text-button" disabled={busy} onClick={onClose}>취소</button>
-      <button type="button" className="danger-button" disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? "삭제 중…" : "삭제"}</button>
+      <button type="button" className="danger-button" disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? `${action} 중…` : action}</button>
     </div>
   </dialog>, document.body);
+}
+
+function DeleteConfirmModal(props: Omit<Parameters<typeof ConfirmModal>[0], "message" | "action">) {
+  return <ConfirmModal {...props} message="이 항목을 삭제하시겠습니까?" action="삭제" />;
 }
 
 export const projectTabs = [
@@ -195,6 +205,12 @@ function ActivityBar({ project, tool, workspace, locked, overview, onHome, onPro
 
   return <>
     <header className="window-titlebar">
+      {workspace?.hasSidebar && (
+        <button className="titlebar-sidebar-toggle" title={sidebarLabel} aria-label={sidebarLabel}
+          aria-expanded={!workspace.sidebarCollapsed} onClick={workspace.toggleSidebar}>
+          {workspace.sidebarCollapsed ? <PanelLeftOpen size={20} strokeWidth={1.65} /> : <PanelLeftClose size={20} strokeWidth={1.65} />}
+        </button>
+      )}
       <div className="window-drag-region">
         <strong>AAA</strong>
         {context && <><span>/</span><span className="titlebar-context-label">{context}</span></>}
@@ -219,12 +235,6 @@ function ActivityBar({ project, tool, workspace, locked, overview, onHome, onPro
         </button>
         {tool === "templates" && <WorkspaceButtons workspace={workspace} censorshipEnabled={false} />}
       </div>
-      {workspace?.hasSidebar && (
-        <button className="activity-sidebar-toggle" data-tooltip={sidebarLabel} aria-label={sidebarLabel}
-          aria-expanded={!workspace.sidebarCollapsed} onClick={workspace.toggleSidebar}>
-          {workspace.sidebarCollapsed ? <PanelLeftOpen size={24} strokeWidth={1.65} /> : <PanelLeftClose size={24} strokeWidth={1.65} />}
-        </button>
-      )}
       <button className="activity-settings" aria-label="설정" data-tooltip="설정" onClick={onSettings}>
         <Settings size={26} strokeWidth={1.65} />
       </button>
@@ -232,4 +242,4 @@ function ActivityBar({ project, tool, workspace, locked, overview, onHome, onPro
   </>;
 }
 
-export { ShortcutInput, Modal, DeleteConfirmModal, ActivityBar, ToolList, useWorkspaceTabs };
+export { ShortcutInput, Modal, ConfirmModal, DeleteConfirmModal, ActivityBar, ToolList, useWorkspaceTabs };

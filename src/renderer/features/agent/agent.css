@@ -333,7 +333,35 @@
 }
 .agent-resize { position: absolute; width: 6px; top: 0; bottom: 0; left: -3px; cursor: ew-resize; touch-action: none; }
 .agent-resize:hover { background: var(--status-auto); opacity: .55; }
-.agent-sessions { position: relative; flex: none; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); }
+.agent-sessions {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  container-type: inline-size;
+}
+.agent-session-picker { flex: 1; min-width: 0; }
+.agent-sessions .agent-icon[aria-expanded="true"] { color: var(--text-main); background: var(--bg-selected); }
+.agent-sessions .agent-history-find {
+  position: static;
+  display: block;
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  z-index: auto;
+}
+.agent-history-find button { justify-content: center; }
+@container (max-width: 330px) {
+  .agent-history-find .find-row { display: grid; grid-template-columns: 1fr auto auto auto; }
+  .agent-history-find .find-field { grid-column: 1 / -1; }
+  .agent-history-find .find-count { text-align: left; }
+}
 .agent-session-trigger, .agent-session-select {
   width: 100%;
   min-width: 0;

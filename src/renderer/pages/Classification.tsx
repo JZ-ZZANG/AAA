@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChartPie, LayoutGrid, RectangleHorizontal, RectangleVertical, Settings as SettingsIcon, Square, Trash2, X } from "lucide-react";
-import { DeleteConfirmModal } from "../components/Shell";
+import { ConfirmModal, DeleteConfirmModal } from "../components/Shell";
 import { AssetSettings } from "../features/classification/AssetSettings";
 import { Progress } from "../features/classification/Progress";
 import { classificationProjectAreas, classificationRulesForSelection, combinations } from "../features/classification/layout";
@@ -30,6 +30,10 @@ function Classification({ project, sidebarCollapsed, layout, onLayoutChange, onS
   const [status, setStatus] = useState("");
   const [draggingCard, setDraggingCard] = useState("");
   const [savingCard, setSavingCard] = useState("");
+  const [replaceQueue, setReplaceQueue] = useState([]);
+  const replaceTarget = replaceQueue[0];
+  const dismissReplacement = () => setReplaceQueue((queue) => queue.slice(1));
+  const [replacing, setReplacing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
@@ -82,17 +86,24 @@ function Classification({ project, sidebarCollapsed, layout, onLayoutChange, onS
   }, [boardReady, project.id, project.updatedAt, cardSelections, inventoryVersion]);
 
   async function classifyFile(file, card, cardKey, overwrite = false) {
+    if (overwrite) setReplacing(true);
     setSavingCard(cardKey);
     try {
       const result = await window.aaa.assets.classify({ projectId: project.id, sourcePath: window.aaa.getPathForFile(file), selections: card.selections, ruleId: card.ruleId, overwrite });
       if (result.collision) {
-        if (confirm(`${result.relativePath} 파일이 이미 있습니다. 교체할까요?`)) await classifyFile(file, card, cardKey, true);
+        setReplaceQueue((queue) => [...queue, { file, card, cardKey, relativePath: result.relativePath }]);
         return;
       }
       refreshInventory();
       setStatus(`${result.relativePath} 저장됨`);
     } catch (reason) { setStatus(reason.message); }
-    finally { setSavingCard(""); }
+    finally {
+      if (overwrite) {
+        setReplacing(false);
+        dismissReplacement();
+      }
+      setSavingCard("");
+    }
   }
 
   async function deleteAsset() {
@@ -171,7 +182,12 @@ function Classification({ project, sidebarCollapsed, layout, onLayoutChange, onS
     <div className="asset-settings-body">
       <AssetSettings project={project} onSaved={onSaved} layout={layout} onLayoutChange={onLayoutChange} onAssetsChanged={refreshInventory} onBusyChange={setSettingsBusy} />
     </div>
-  </section></div>}{deleteTarget && <DeleteConfirmModal title="이미지 삭제" target={deleteTarget.relativePath} busy={deleting} onClose={() => setDeleteTarget(null)} onConfirm={deleteAsset} />}</>;
+  </section></div>}
+  {replaceTarget && <ConfirmModal title="이미지 교체" target={replaceTarget.relativePath}
+    message="파일이 이미 있습니다. 교체하시겠습니까?" action="교체" busy={replacing}
+    onClose={dismissReplacement}
+    onConfirm={() => classifyFile(replaceTarget.file, replaceTarget.card, replaceTarget.cardKey, true)} />}
+  {deleteTarget && <DeleteConfirmModal title="이미지 삭제" target={deleteTarget.relativePath} busy={deleting} onClose={() => setDeleteTarget(null)} onConfirm={deleteAsset} />}</>;
 }
 
 export { Classification };

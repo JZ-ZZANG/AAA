@@ -1,6 +1,6 @@
 import { DEFAULT_CENSORSHIP } from "../features/censorship/settings";
 import { DEFAULT_STICKERS } from "../features/stickers/favorites";
-import { DEFAULT_CENSOR_SHORTCUTS, DEFAULT_SHORTCUTS, pageShortcuts } from "./shortcuts";
+import { DEFAULT_CENSOR_SHORTCUTS, DEFAULT_FIND_SHORTCUTS, DEFAULT_SHORTCUTS, pageShortcuts, restoreFindShortcuts } from "./shortcuts";
 import { readStoredPreferences } from "./storage";
 
 export const FONT_OPTIONS = [
@@ -23,6 +23,7 @@ const DEFAULT_PREFERENCES = {
   columns: 4,
   ratio: "square",
   shortcuts: DEFAULT_SHORTCUTS,
+  findShortcuts: DEFAULT_FIND_SHORTCUTS,
   censorShortcuts: DEFAULT_CENSOR_SHORTCUTS,
   censorship: DEFAULT_CENSORSHIP,
   stickers: DEFAULT_STICKERS
@@ -40,6 +41,7 @@ export function loadAppPreferences() {
       promptFontSize: PROMPT_FONT_SIZES.includes(stored.promptFontSize) ? stored.promptFontSize : DEFAULT_PREFERENCES.promptFontSize,
       fontFamily: FONT_OPTIONS.some(({ id }) => id === stored.fontFamily) ? stored.fontFamily : DEFAULT_PREFERENCES.fontFamily,
       shortcuts: pageShortcuts(stored.shortcuts),
+      findShortcuts: restoreFindShortcuts(stored.findShortcuts),
       censorShortcuts: { ...DEFAULT_CENSOR_SHORTCUTS, ...stored.censorShortcuts },
       censorship: { ...DEFAULT_CENSORSHIP, ...stored.censorship },
       stickers: { ...DEFAULT_STICKERS, ...stored.stickers }

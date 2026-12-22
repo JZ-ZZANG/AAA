@@ -31,6 +31,7 @@ test("기존 앱 설정을 읽고 누락된 기본값을 채운 뒤 같은 키�
   assert.equal(preferences.projectThumbnailRatio, "square");
   assert.equal(preferences.shortcuts.home, "Ctrl+H");
   assert.equal(preferences.shortcuts.settings, "F12");
+  assert.deepEqual(preferences.findShortcuts, { find: "Ctrl+F", openReplace: "Ctrl+H" });
   assert.equal(preferences.censorship.confidence, 50);
   assert.deepEqual(preferences.classificationAreas, { project: { sidebarTagIds: ["character"] } });
   assert.equal(savedShortcuts().home, preferences.shortcuts.home);
@@ -56,4 +57,16 @@ test("기존 앱 설정을 읽고 누락된 기본값을 채운 뒤 같은 키�
   assert.equal(loadAppPreferences().theme, "system");
   assert.equal(savedShortcuts().home, "F1");
   assert.deepEqual(readStickerFavoriteIds(), []);
+});
+
+test("본문 검색은 창을 여는 두 키만 복원하고 입력 및 고정 단축키를 보호한다", async () => {
+  const { findShortcutFromEvent, restoreFindShortcuts, validFindShortcut } = await importRendererModule("preferences/shortcuts.ts");
+  const custom = { find: "Ctrl+Shift+F", openReplace: "Alt+H" };
+  assert.deepEqual(restoreFindShortcuts({ ...custom, next: "F5", replace: "F6" }), custom);
+  assert.deepEqual(restoreFindShortcuts(undefined, custom), custom);
+  assert.equal(findShortcutFromEvent({ code: "KeyF", key: "ㄹ", ctrlKey: true, shiftKey: true }), custom.find);
+  assert.equal(findShortcutFromEvent({ code: "KeyH", key: "ㅗ", altKey: true }), custom.openReplace);
+  for (const key of ["A", "Enter", "Shift+Enter", "Ctrl+Alt+Enter", "F3", "Shift+F3", "Escape", "Ctrl+S"]) {
+    assert.equal(validFindShortcut(key), false, key);
+  }
 });
