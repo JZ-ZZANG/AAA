@@ -4,6 +4,8 @@ import { Plus, X } from "lucide-react";
 import { DeleteConfirmModal } from "../../components/Shell";
 import { EXTENSIONS, ORIGINAL_EXTENSION, TRACKED_EXTENSIONS } from "../../shared/image-formats";
 import { withProjectCensorshipDefaults } from "../censorship/settings";
+import { CompressionFields } from "../censorship/CompressionFields";
+import { RemoveMetadataField } from "../censorship/RemoveMetadataField";
 import { classificationProjectAreas } from "./layout";
 import { expandNumberRange, fillNumberRange, findNumberRange, parseNumberRange } from "./number-range";
 import { classificationPathRules, editableRule, isGroupSeparator, parseTagValues, pathRuleTokens, storedRule, tagValueLines } from "./path-rule-editor";
@@ -382,7 +384,19 @@ function AssetSettings({ project, onSaved, layout, onLayoutChange, onAssetsChang
 
   return <>{showSyncModal && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowSyncModal(false)}><section className="modal"><div className="modal-heading"><h2>추적할 파일 확장자 선택</h2><button className="modal-close" onClick={() => setShowSyncModal(false)}>×</button></div><label>파일 확장자<select autoFocus value={trackedExtension} onChange={(event) => setTrackedExtension(event.target.value)}>{TRACKED_EXTENSIONS.map((extension) => <option value={extension} key={extension}>{extension.slice(1).toUpperCase()}</option>)}</select></label><div className="modal-actions"><button className="text-button" onClick={() => setShowSyncModal(false)}>취소</button><button className="primary-button" disabled={syncingExternal} onClick={syncExternalFiles}>{syncingExternal ? "갱신 중" : "갱신"}</button></div></section></div>}<div className="settings-layout">
     <div className="settings-column">
-      <section className="settings-main"><div className="asset-location-settings"><label>에셋 위치 지정<div className="directory-field"><input readOnly value={draft.savePath} /><button type="button" className="outline-button" onClick={async () => { const value = await window.aaa.chooseDirectory(); if (value) updateDirectory(value); }}>찾아보기</button><button type="button" className="outline-button" disabled={!draft.savePath} onClick={async () => { try { await window.aaa.openDirectory(draft.savePath); setMessage(""); } catch (reason) { setMessage(reason.message); } }}>폴더 열기</button></div></label><label>검열 에셋 저장 형식<select value={draft.censorshipConfig.enabled ? draft.censorshipConfig.outputExtension || ".png" : "none"} onChange={(event) => setDraft({ ...draft, censorshipConfig: { ...draft.censorshipConfig, enabled: event.target.value !== "none", ...(event.target.value !== "none" ? { outputExtension: event.target.value } : {}) } })}><option value="none">검열 없음</option><option value={ORIGINAL_EXTENSION}>원본과 동일</option>{EXTENSIONS.map((extension) => <option value={extension} key={extension}>{extension.slice(1).toUpperCase()}</option>)}</select></label></div></section>
+      <section className="settings-main"><div className="asset-location-settings">
+        <label>에셋 위치 지정<div className="directory-field"><input readOnly value={draft.savePath} /><button type="button" className="outline-button" onClick={async () => { const value = await window.aaa.chooseDirectory(); if (value) updateDirectory(value); }}>찾아보기</button><button type="button" className="outline-button" disabled={!draft.savePath} onClick={async () => { try { await window.aaa.openDirectory(draft.savePath); setMessage(""); } catch (reason) { setMessage(reason.message); } }}>폴더 열기</button></div></label>
+        <label>검열 에셋 저장 형식<select value={draft.censorshipConfig.enabled ? draft.censorshipConfig.outputExtension || ".png" : "none"} onChange={(event) => setDraft({ ...draft, censorshipConfig: { ...draft.censorshipConfig, enabled: event.target.value !== "none", ...(event.target.value !== "none" ? { outputExtension: event.target.value } : {}) } })}><option value="none">검열 없음</option><option value={ORIGINAL_EXTENSION}>원본과 동일</option>{EXTENSIONS.map((extension) => <option value={extension} key={extension}>{extension.slice(1).toUpperCase()}</option>)}</select></label>
+        {draft.censorshipConfig.enabled && <CompressionFields
+          extension={draft.censorshipConfig.outputExtension || ".png"}
+          value={draft.censorshipConfig.compression}
+          onChange={(compression) => setDraft({ ...draft, censorshipConfig: { ...draft.censorshipConfig, compression } })}
+        />}
+        {draft.censorshipConfig.enabled && <RemoveMetadataField
+          checked={draft.censorshipConfig.removeMetadata === true}
+          onChange={(removeMetadata) => setDraft({ ...draft, censorshipConfig: { ...draft.censorshipConfig, removeMetadata } })}
+        />}
+      </div></section>
       <section className="classification-settings"><div className="settings-heading"><h2>에셋 분류 기준</h2><button className="outline-button" onClick={() => setDraft({ ...draft, tags: [...draft.tags, { id: makeId(), name: "", values: [{ id: makeId(), label: "", value: "" }] }] })}>＋ 추가</button></div><div className="tag-list">{draft.tags.map((tag) => <article className="tag-card" key={tag.id}><input className="tag-name" value={tag.name} onChange={(event) => updateTag(tag.id, { name: event.target.value })} placeholder="에셋 분류 키워드" />
         <TagValuesInput
           value={tagValueLines(tag).join("\n")}

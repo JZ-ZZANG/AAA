@@ -4,6 +4,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const sharp = require("sharp");
 const { censoredOutputPath: outputPathFor } = require("./asset-path-rules.cjs");
+const { saveCensoredImage } = require("./censored-image.cjs");
 
 function colorChannels(hex) {
   const match = /^#([0-9a-f]{6})$/i.exec(hex || "");
@@ -73,10 +74,9 @@ async function renderCensoredAsset(inputPath, outputPath, detections, settings: 
     composites.push({ input: patch, left: region.left, top: region.top });
   }
   await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
-  const format = path.extname(outputPath).slice(1).replace("jpg", "jpeg");
   const output = sharp(initial.data);
   if (composites.length) output.composite(composites);
-  await output.toFormat(format).toFile(outputPath);
+  await saveCensoredImage(output, outputPath, settings.removeMetadata === true, settings.compression);
   return outputPath;
 }
 

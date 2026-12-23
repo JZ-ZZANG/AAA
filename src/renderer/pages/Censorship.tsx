@@ -1,13 +1,53 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Check, ChevronDown, ChevronRight, Pencil, X } from "lucide-react";
 import { classificationAssetGroups, classificationProjectAreas } from "../features/classification/layout";
 import { classificationPathRules } from "../features/classification/path-rule-editor";
-import { censorshipList } from "../features/censorship/asset-list";
+import { censorshipList, completeManualSelection } from "../features/censorship/asset-list";
 import { ManualCensorEditor } from "../features/censorship/ManualCensorEditor";
 import { flushCensorEdits } from "../features/censorship/edit-flushers";
 import { saveQuickSelectionSettings, savedQuickSelectionSettings } from "../features/censorship/quick-selection/settings";
 import { savedCensorshipSettings } from "../features/censorship/settings";
 import { matchesInputShortcut, savedCensorShortcuts } from "../preferences/shortcuts";
+
+type ReportProgress = (completed: number, failed: number) => void;
+
+function ManualProgressDialog({ total, progressRef }: { total: number; progressRef: Ref<ReportProgress> }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [{ completed, failed }, setProgress] = useState({ completed: 0, failed: 0 });
+  // 진행률이 바뀔 때마다 뒤쪽의 에셋 목록 전체를 다시 그리지 않는다.
+  useImperativeHandle(progressRef, () => {
+    let lastUpdate = 0;
+    return (completed, failed) => {
+      const now = performance.now();
+      if (completed < total && now - lastUpdate < 100) return;
+      setProgress({ completed, failed });
+      lastUpdate = now;
+    };
+  }, [total]);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    const blockShortcuts = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", blockShortcuts, true);
+    window.addEventListener("wheel", blockShortcuts, { capture: true, passive: false });
+    return () => {
+      window.removeEventListener("keydown", blockShortcuts, true);
+      window.removeEventListener("wheel", blockShortcuts, true);
+      element.close();
+    };
+  }, []);
+  const percent = Math.floor(completed * 100 / total);
+  return <dialog ref={dialog} className="modal manual-progress-dialog" aria-labelledby="manual-progress-title" onCancel={(event) => event.preventDefault()}>
+    <div className="modal-heading"><h2 id="manual-progress-title">수동완료 처리 중</h2><strong>{percent}%</strong></div>
+    <div className="progress-track" role="progressbar" aria-label="수동완료 진행률" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={total}>
+      <div className="progress-fill censorship" style={{ width: `${percent}%` }} />
+    </div>
+    <p>검열본 확인 및 생성 · {completed} / {total}개{failed > 0 && ` · 실패 ${failed}개`}</p>
+  </dialog>;
+}
 
 function Censorship({ project, layout, sidebarCollapsed, onToggleSidebar }) {
   const [assets, setAssets] = useState([]);
@@ -20,6 +60,7 @@ function Censorship({ project, layout, sidebarCollapsed, onToggleSidebar }) {
   const listSelectionAnchorId = useRef<string | null>(null);
   const [listTargetStatus, setListTargetStatus] = useState("unreviewed");
   const [listEditSaving, setListEditSaving] = useState(false);
+  const manualProgress = useRef<ReportProgress>(null);
   const [listResetConfirmOpen, setListResetConfirmOpen] = useState(false);
   const [editorError, setEditorError] = useState("");
   const shortcuts = savedCensorShortcuts();
@@ -136,12 +177,27 @@ function Censorship({ project, layout, sidebarCollapsed, onToggleSidebar }) {
     }
     setListEditSaving(true);
     setEditorError("");
+    const total = listSelectedIds.length;
     try {
       await flushCensorEdits();
-      await Promise.all(listSelectedIds.map((id) => window.aaa.assets.setReview(id, listTargetStatus, listTargetStatus === "unreviewed" ? { preserveCensored: true } : undefined)));
+      let failedIds: string[] = [];
+      if (listTargetStatus === "manual") {
+        const failures = await completeManualSelection(
+          listSelectedIds,
+          (id) => window.aaa.assets.setReview(id, "manual"),
+          (completed, failed) => manualProgress.current?.(completed, failed)
+        );
+        failedIds = failures.map(({ id }) => id);
+        if (failures.length) {
+          const first = assets.find((asset) => asset.id === failures[0].id);
+          setEditorError(`수동완료 ${total - failures.length}개 · 실패 ${failures.length}개. ${first?.relativePath || ""} ${failures[0].message}`);
+        }
+      } else {
+        await Promise.all(listSelectedIds.map((id) => window.aaa.assets.setReview(id, listTargetStatus, listTargetStatus === "unreviewed" ? { preserveCensored: true } : undefined)));
+      }
       await load();
       setSelectedId("");
-      setListSelectedIds([]);
+      setListSelectedIds(failedIds);
       listSelectionAnchorId.current = null;
     } catch (error) { setEditorError(`상태를 변경하지 못했습니다: ${error.message}`); }
     finally { setListEditSaving(false); }
@@ -200,6 +256,8 @@ function Censorship({ project, layout, sidebarCollapsed, onToggleSidebar }) {
       </div>
     </aside><main className="censorship-main">{selected ? <ManualCensorEditor key={selected.id} asset={selected} project={project} editorSettings={editorSettings} onEditorSettingsChange={setEditorSettings} embedded onToggleSidebar={onToggleSidebar} onSaved={load} onSaveError={setEditorError} onReset={async () => { await window.aaa.assets.setReview(selected.id, "unreviewed"); await load(); }} onMarkManual={async () => { await window.aaa.assets.setReview(selected.id, "manual"); await load(); }} /> : <div className="empty-state">이미지가 없습니다.</div>}</main></div>
     {listResetConfirmOpen && <div className="modal-backdrop"><section className="modal delete-modal"><div className="modal-heading"><h2>작업 초기화</h2><button className="modal-close icon-button" aria-label="닫기" disabled={listEditSaving} onClick={() => setListResetConfirmOpen(false)}><X size={18} /></button></div><p><strong>선택한 에셋 {listSelectedIds.length}개</strong><span>상태와 자동·수동 검열 결과를 모두 원본 상태로 초기화합니다.</span><span>이 작업은 되돌릴 수 없습니다.</span></p><div className="modal-actions"><button className="text-button" disabled={listEditSaving} onClick={() => setListResetConfirmOpen(false)}>취소</button><button className="danger-button" disabled={listEditSaving} onClick={resetSelectedWork}>{listEditSaving ? "초기화 중…" : "작업 초기화"}</button></div></section></div>}
+    {listEditSaving && listTargetStatus === "manual" && listSelectedIds.length > 0 &&
+      <ManualProgressDialog total={listSelectedIds.length} progressRef={manualProgress} />}
   </>;
 }
 

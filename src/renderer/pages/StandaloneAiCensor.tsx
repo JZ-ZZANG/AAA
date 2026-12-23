@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { FolderOpen, Images, Palette, Play } from "lucide-react";
 import { ModelTargetsField } from "../features/censorship/ModelTargetsField";
+import { CompressionFields } from "../features/censorship/CompressionFields";
+import { RemoveMetadataField } from "../features/censorship/RemoveMetadataField";
 import { DEFAULT_CENSORSHIP, savedCensorshipSettings } from "../features/censorship/settings";
 import { EXTENSIONS, ORIGINAL_EXTENSION } from "../shared/image-formats";
 
@@ -26,7 +28,7 @@ function StandaloneAiCensor({ running, setRunning }) {
   const [outputPath, setOutputPath] = useState("");
   const [outputExtension, setOutputExtension] = useState(ORIGINAL_EXTENSION);
   const [conflictPolicy, setConflictPolicy] = useState("rename");
-  const [settings, setSettings] = useState(() => ({ ...DEFAULT_CENSORSHIP, ...savedCensorshipSettings() }));
+  const [settings, setSettings] = useState(() => ({ ...DEFAULT_CENSORSHIP, ...savedCensorshipSettings(), removeMetadata: false, compression: {} }));
   const [runtimeAvailable, setRuntimeAvailable] = useState(false);
   const [runtimeLoading, setRuntimeLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
@@ -113,6 +115,8 @@ function StandaloneAiCensor({ running, setRunning }) {
             <label className="wide">출력 폴더<div className="directory-field"><input readOnly value={outputPath} placeholder="결과를 저장할 폴더를 선택해 주세요" /><button className="outline-button" disabled={running} onClick={chooseOutput}>찾아보기</button></div></label>
             <label>저장 형식<select value={outputExtension} disabled={running} onChange={(event) => setOutputExtension(event.target.value)}><option value={ORIGINAL_EXTENSION}>원본과 동일</option>{EXTENSIONS.map((extension) => <option value={extension} key={extension}>{extension.slice(1).toUpperCase()}</option>)}</select></label>
             <label>파일 이름 중복 처리<select value={conflictPolicy} disabled={running} onChange={(event) => setConflictPolicy(event.target.value)}><option value="rename">이름 바꾸기</option><option value="overwrite">덮어쓰기</option><option value="skip">건너뛰기</option></select></label>
+            <CompressionFields extension={outputExtension} value={settings.compression} disabled={running} onChange={(compression) => setSettings({ ...settings, compression })} />
+            <RemoveMetadataField checked={settings.removeMetadata} disabled={running} onChange={(removeMetadata) => setSettings({ ...settings, removeMetadata })} />
           </div>
         </section>
 

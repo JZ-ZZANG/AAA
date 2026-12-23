@@ -10,6 +10,27 @@ const groups = ["a", "b", "c"].map((key) => ({
 }));
 const options = { filter: "all", selectedId: "b1", listEditing: false, collapsedGroups: new Set(["b"]) };
 
+test("수동완료 1,000건은 순차 처리하고 모든 결과와 실패 건수를 진행률에 반영한다", async () => {
+  const { completeManualSelection } = await import("../src/renderer/features/censorship/asset-list.ts");
+  const ids = Array.from({ length: 1000 }, (_, index) => String(index));
+  let running = 0;
+  let peak = 0;
+  let reported = 0;
+  const failures = await completeManualSelection(ids, async (id) => {
+    running++;
+    peak = Math.max(peak, running);
+    await Promise.resolve();
+    running--;
+    return id !== "499";
+  }, (completed, failed) => {
+    assert.equal(completed, ++reported);
+    assert.equal(failed, completed >= 500 ? 1 : 0);
+  });
+  assert.equal(peak, 1);
+  assert.equal(reported, ids.length);
+  assert.deepEqual(failures.map(({ id }) => id), ["499"]);
+});
+
 test("선택한 이미지의 카테고리를 접어도 편집을 유지하고 앞뒤의 펼친 항목으로 이동한다", async () => {
   const { censorshipList } = await import("../src/renderer/features/censorship/asset-list.ts");
   const list = censorshipList(groups, options);

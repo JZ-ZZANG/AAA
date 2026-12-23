@@ -9,13 +9,14 @@ const { AgentChat, previewRequest } = require("./agent/chat.cjs");
 const { ProjectReadTools } = require("./agent/tools.cjs");
 const { AgentIssue, issueMessage } = require("./agent/errors.cjs");
 const { copyClassifiedAsset, renderRelativePath, IMAGE_EXTENSIONS, PROJECT_EXTENSIONS } = require("./classification.cjs");
-const { classificationCards, censorshipAssets, findPathRuleCollision, findPathRuleCollisionAsync, projectPathMatcher, projectPathRules, restorePathTemplate, censorshipOutputExtension, censoredOutputPath } = require("./asset-path-rules.cjs");
+const { classificationCards, censorshipAssets, findPathRuleCollision, findPathRuleCollisionAsync, projectPathMatcher, projectPathRules, restorePathTemplate, censoredOutputPath } = require("./asset-path-rules.cjs");
 const { calculateAssetProgress } = require("./asset-progress.cjs");
 const { inspectAssetRenamePlan, applyAssetRenames, recoverAssetRenames } = require("./asset-renames.cjs");
 const { scanProjectInventory, refreshTrackedFiles } = require("./external-sync.cjs");
 const { createAnimation, saveGeneratedAnimation } = require("./gif.cjs");
 const { inspectAiModel, runAiCensorship } = require("./ai-censorship.cjs");
 const { createCensorshipQueue } = require("./censorship-queue.cjs");
+const { ensureCensoredFile, saveCensoredImage } = require("./censored-image.cjs");
 const { withStagedFileDeletion } = require("./safe-delete.cjs");
 const { CURRENT_ASSET_FOLDER_VERSION, originAssetRoot, cleanedAssetRoot } = require("./project-paths.cjs");
 const { titleImageFolder, saveWithTitleImages } = require("./title-images.cjs");
@@ -231,21 +232,17 @@ function projectFolderName(name) {
   return value;
 }
 
-async function ensureCensorshipCopy(id, overwrite = false) {
+async function ensureCensorshipCopy(id, mode: "display" | "manual" | "reset" = "display") {
   const asset = store.getAsset(id);
   const project = asset ? store.getProject(asset.projectId) : null;
-  if (!project?.censorshipConfig.enabled || !projectPathMatcher(project, { requireImageExtension: true })(asset.relativePath)) return;
-  const sourceStats = await statsOrNull(asset.savedPath);
-  if (!sourceStats?.isFile()) return;
-  const outputExtension = censorshipOutputExtension(project, asset.savedPath);
-  const outputPath = censoredOutputPath(project, asset);
-  if (!overwrite && await statsOrNull(asset.cleanedPath || outputPath)) return;
-  await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
-  const sourceExtension = path.extname(asset.savedPath).toLowerCase();
-  const sameFormat = sourceExtension === outputExtension || [sourceExtension, outputExtension].every((extension) => extension === ".jpg" || extension === ".jpeg");
-  if (sameFormat) await fs.promises.copyFile(asset.savedPath, outputPath);
-  else await require("sharp")(asset.savedPath, { animated: true }).toFormat(outputExtension.slice(1) === "jpg" ? "jpeg" : outputExtension.slice(1)).toFile(outputPath);
-  store.setAssetReview(asset.id, "unreviewed", outputPath);
+  if (!project?.censorshipConfig.enabled || !projectPathMatcher(project, { requireImageExtension: true })(asset.relativePath)) {
+    if (mode !== "display") throw new Error("현재 프로젝트의 검열 대상이 아닙니다.");
+    return;
+  }
+  const { filePath, created } = await ensureCensoredFile(asset, censoredOutputPath(project, asset), project.censorshipConfig, mode === "reset");
+  if (mode === "manual") return store.setAssetReview(id, "manual", filePath);
+  if (created) return store.setAssetReview(id, "unreviewed", filePath);
+  if (asset.cleanedPath !== filePath) return store.setAssetReview(id, asset.reviewStatus, filePath);
 }
 
 async function displayAssetFile(id, original) {
@@ -304,6 +301,7 @@ function validateProjectConfig(input, checkCollisions = true) {
   if (checkCollisions) validatePathCollision(findPathRuleCollision(tags, pathRules));
   const censorshipConfig = input?.censorshipConfig && typeof input.censorshipConfig === "object" ? input.censorshipConfig : {};
   censorshipConfig.enabled = Boolean(savePath) && censorshipConfig.enabled === true;
+  censorshipConfig.removeMetadata = censorshipConfig.removeMetadata === true;
   delete censorshipConfig.outputPath;
   return { id, name, savePath, tags, pathTemplate, externalTracking, censorshipConfig };
 }
@@ -1014,6 +1012,7 @@ function registerIpc() {
     }
     const censorshipConfig = {
       enabled: Boolean(savePath) && input?.censorshipEnabled === true,
+      removeMetadata: false,
       outputPath: "",
       outputExtension: PROJECT_EXTENSIONS.has(input?.censorshipExtension) ? input.censorshipExtension : ".png"
     };
@@ -1402,7 +1401,7 @@ function registerIpc() {
     const task = runAiCensorship({
       project,
       assets,
-      settings,
+      settings: { ...settings, removeMetadata: project.censorshipConfig.removeMetadata === true, compression: project.censorshipConfig.compression },
       workerPath: packagedWorkerPath,
       onProgress: (progress) => {
         if (progress.stage === "detecting" && progress.completed === 0) appendAiCensorshipLog("info", progress.message);
@@ -1462,8 +1461,9 @@ function registerIpc() {
   handleAssetOperation("assets:set-review", projectIdForAsset, (_event, assetId, status, options) => {
     const id = requiredText(assetId, "에셋 ID");
     return censorshipQueue.enqueue(id, "write", async () => {
+      if (status === "manual") return ensureCensorshipCopy(id, "manual");
       if (status === "unreviewed" && options?.preserveCensored !== true) {
-        await ensureCensorshipCopy(id, true);
+        return ensureCensorshipCopy(id, "reset");
       }
       return store.setAssetReview(id, status);
     });
@@ -1489,7 +1489,8 @@ function registerIpc() {
       const match = /^data:image\/[^;]+;base64,(.+)$/.exec(dataUrl || "");
       if (!match) throw new Error("편집 이미지 형식이 올바르지 않습니다.");
       await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
-      await require("sharp")(Buffer.from(match[1], "base64")).toFile(outputPath);
+      const { removeMetadata, compression } = project.censorshipConfig;
+      await saveCensoredImage(sharp(Buffer.from(match[1], "base64")), outputPath, removeMetadata === true, compression);
       store.setAssetReview(id, "manual", outputPath);
       return outputPath;
     });

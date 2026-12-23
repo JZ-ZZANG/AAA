@@ -1845,6 +1845,42 @@ input:focus, textarea:focus, select:focus {
    accent-color: var(--accent);
 }
 
+.compression-fields, .remove-metadata-field {
+   display: grid;
+   gap: 5px;
+}
+
+.remove-metadata-field small {
+   color: var(--text-muted);
+   font-size: var(--font-meta);
+   line-height: 1.5;
+}
+
+.compression-row, .compression-quality {
+   display: flex;
+   align-items: center;
+   gap: 10px;
+}
+
+.compression-row {
+   flex-wrap: wrap;
+   font-size: var(--font-meta);
+}
+
+.compression-row > :first-child { width: 76px; }
+.compression-row > :nth-child(2) { min-width: 76px; }
+.compression-quality { flex: 1 1 180px; }
+.compression-quality input[type="range"] {
+   flex: 1;
+   min-width: 40px;
+   margin: 0;
+   padding: 0;
+   accent-color: var(--accent);
+}
+.compression-quality input[type="number"] { width: 70px; margin: 0; }
+.compression-quality[aria-disabled="true"] { color: var(--text-disabled); opacity: .65; }
+.compression-quality input:disabled { cursor: not-allowed; filter: grayscale(1); }
+
 /* Prompt editor */
 .project-page:has(.prompt-workspace, .censorship-workspace) {
    display: flex;
@@ -3840,6 +3876,23 @@ input:focus, textarea:focus, select:focus {
 
 .progress-fill.classification {
    background: var(--status-auto);
+}
+
+.manual-progress-dialog {
+   margin: auto;
+   color: var(--text-main);
+   cursor: wait;
+   -webkit-app-region: no-drag;
+}
+
+.manual-progress-dialog::backdrop {
+   background: var(--bg-overlay);
+   cursor: wait;
+}
+
+.manual-progress-dialog p {
+   margin: 12px 0 0;
+   color: var(--text-muted);
 }
 
 .progress-fill.censorship {

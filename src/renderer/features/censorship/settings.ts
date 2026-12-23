@@ -32,6 +32,7 @@ export function withProjectCensorshipDefaults(project) {
       color: "#ffffff",
       modelPath: "",
       outputExtension: ".png",
+      removeMetadata: false,
       ...config,
       outputPath: undefined,
       ...(config?.method === "block" ? { method: "solid" } : {})

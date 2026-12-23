@@ -763,7 +763,8 @@ export function ManualCensorEditor({ asset, project, editorSettings, onEditorSet
       try { await window.aaa.assets.saveCensored(asset.id, dataUrl); setSaveStatus("저장됨"); }
       catch (error) { state.pending = dataUrl; setSaveStatus("저장 실패"); onSaveError?.(`검열 이미지를 저장하지 못했습니다: ${error.message}`); return; }
     }
-    await onMarkManual?.();
+    try { await onMarkManual?.(); }
+    catch (error) { onSaveError?.(`수동완료 처리에 실패했습니다: ${error.message}`); }
   }
   async function toggleManualReview() {
     if (asset.reviewStatus !== "manual") { await markManual(); return; }
